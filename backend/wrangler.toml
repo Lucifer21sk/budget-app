@@ -1,0 +1,8 @@
+name = "budget-app-api"
+main = "src/index.js"
+compatibility_date = "2026-12-14"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "budget-app-db"
+database_id = "40b6c85c-a34c-42f2-8c4f-af0e0d004065"
