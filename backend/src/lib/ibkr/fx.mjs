@@ -39,7 +39,7 @@ export async function fillHistoricalRates(db, report, request = fetch) {
                 to: missing.at(-1)
             });
             try {
-                const response = await request(url, { redirect: "error", signal: AbortSignal.timeout(5000) });
+                const response = await request(url, { redirect: "manual", signal: AbortSignal.timeout(5000) });
                 if (response.ok) {
                     const series = await response.json();
                     if (Array.isArray(series) && series.length <= 1_000) {

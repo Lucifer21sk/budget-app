@@ -6,7 +6,7 @@ import { decryptToken, encryptToken } from "../src/lib/ibkr/credentials.mjs";
 import { classifyCash, eurCents, parseFlexReport } from "../src/lib/ibkr/report.mjs";
 import { parseXml } from "../src/lib/ibkr/xml.mjs";
 import { fetchFlex } from "../src/lib/ibkr/service.mjs";
-import { advanceJob, enqueue, nextSync } from "../src/lib/ibkr/sync.mjs";
+import { advanceJob, enqueue, nextSync, runScheduledInvestments } from "../src/lib/ibkr/sync.mjs";
 import { brokerageBudget, portfolioHistory, portfolioOverview } from "../src/lib/ibkr/portfolio.mjs";
 
 const secret = Buffer.alloc(32, 99).toString("base64");
@@ -112,7 +112,9 @@ test("Flex XML validates configuration and preserves decimal quantities and repo
 test("Flex validates generation/retrieval, fixes hosts, and redacts service bodies", async () => {
     const fake = async (url, options) => {
         assert.equal(url.hostname, "ndcdyn.interactivebrokers.com");
-        assert.equal(options.redirect, "error");
+        assert.equal(options.redirect, "manual");
+        assert.equal(options.cache, "no-store");
+        assert.equal(options.headers["User-Agent"], "BudgetApp/1.0");
         assert.equal(url.searchParams.get("v"), "3");
         return new Response("<FlexStatementResponse><Status>Success</Status><ReferenceCode>123</ReferenceCode><url>https://untrusted.invalid</url></FlexStatementResponse>");
     };
@@ -123,6 +125,73 @@ test("Flex validates generation/retrieval, fixes hosts, and redacts service bodi
     await assert.rejects(fetchFlex({ token, reference:"123" }, async () => new Response(
         `<FlexStatementResponse><ErrorCode>1012</ErrorCode><ErrorMessage>${token}</ErrorMessage></FlexStatementResponse>`
     )), error => /expired/.test(error.message) && !error.message.includes(token));
+});
+
+test("Flex diagnostics classify failures without emitting credentials or response contents", async () => {
+    const query = "871234";
+    const reference = "885321";
+    const sensitive = `https://private.invalid/?t=${token}&q=${query}&reference=${reference}`;
+    const cases = [
+        ["timeout", () => { throw new DOMException(sensitive, "TimeoutError"); }],
+        ["dns_failure", () => { throw new TypeError(sensitive, { cause: { code: "ENOTFOUND" } }); }],
+        ["tls_failure", () => { throw new Error(`TLS handshake failed: ${sensitive}`); }],
+        ["unsupported_fetch_configuration", () => { throw new TypeError(`Unsupported cache mode: ${sensitive}`); }],
+        ["network_failure", () => { throw new TypeError(`fetch failed: ${sensitive}`); }],
+        ["unexpected_runtime_error", () => { throw new Error(sensitive); }],
+        ["http_redirect", () => Response.redirect(sensitive, 302), 302],
+        ["http_error", () => new Response(sensitive, { status: 503 }), 503],
+        ["ibkr_xml_error", () => new Response(`<FlexStatementResponse><ErrorCode>1019</ErrorCode><ErrorMessage>${sensitive.replaceAll("&", "&amp;")}</ErrorMessage></FlexStatementResponse>`), 200, "1019"],
+        ["ibkr_xml_error", () => new Response(`<FlexStatementResponse><ErrorCode>${reference}</ErrorCode></FlexStatementResponse>`), 200, "unknown"],
+        ["invalid_response", () => new Response(sensitive), 200]
+    ];
+    for (const [category, reply, status, ibkrCode] of cases) {
+        const events = [];
+        let calls = 0;
+        await assert.rejects(fetchFlex({ token, query, reference }, async (url, options) => {
+            calls++;
+            assert.equal(url.searchParams.get("q"), reference);
+            assert.equal(options.redirect, "manual");
+            return reply();
+        }, event => events.push(event)), error => !error.message.includes(token) && !error.message.includes(reference));
+        assert.equal(calls, 1);
+        assert.equal(events.length, 1);
+        const [{ elapsedMs, ...event }] = events;
+        assert.ok(Number.isInteger(elapsedMs) && elapsedMs >= 0);
+        assert.deepEqual(event, { category, operation: "GetStatement", ...(status && { status }), ...(ibkrCode && { ibkrCode }) });
+    }
+});
+
+test("Cron resumes existing connection tests without a connection and respects retry delays", async () => {
+    const db = database();
+    const env = { DB: db, IBKR_TOKEN_KEY: secret };
+    const cipher = await encryptToken(secret, "owner", token);
+    const { id } = await enqueue(db, "owner", "test", { query_id: "100" }, cipher);
+    const getJob = () => db.sql.prepare("SELECT * FROM ibkr_jobs WHERE id=?").get(id);
+    const releaseDelay = () => db.sql.prepare("UPDATE ibkr_jobs SET due=0 WHERE id=?").run(id);
+    const calls = [];
+    const request = async url => {
+        calls.push(url.pathname.split("/").at(-1));
+        if (calls.length === 1) return new Response(null, { status: 503 });
+        if (calls.length === 2) return new Response("<FlexStatementResponse><Status>Success</Status><ReferenceCode>987</ReferenceCode></FlexStatementResponse>");
+        assert.equal(url.searchParams.get("q"), "987");
+        return new Response(xml());
+    };
+    await runScheduledInvestments(env, request);
+    assert.equal(getJob().status, "queued");
+    assert.equal(getJob().token_cipher, cipher);
+    assert.equal(getJob().lease_until, 0);
+    await runScheduledInvestments(env, request);
+    assert.equal(calls.length, 1);
+    releaseDelay();
+    await runScheduledInvestments(env, request);
+    assert.equal(getJob().status, "waiting");
+    releaseDelay();
+    await runScheduledInvestments(env, request);
+    assert.deepEqual(calls, ["SendRequest", "SendRequest", "GetStatement"]);
+    assert.equal(getJob().status, "success");
+    assert.equal(getJob().imported, 0);
+    assert.equal(getJob().token_cipher, null);
+    assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM ibkr_connections").get().n, 0);
 });
 
 test("durable sync leases, atomic imports, duplicate and corrected reports, FX, budget and failure recovery", async () => {

@@ -27,6 +27,9 @@ test("production and development are isolated in Wrangler configuration", () => 
     assert.equal(prod.workers_dev, true);
     assert.equal(prod.preview_urls, false);
     assert.deepEqual(prod.triggers.crons, ["*/5 * * * *"]);
+    assert.equal(prod.version_metadata.binding, "CF_VERSION_METADATA");
+    assert.equal(prod.observability.enabled, false);
+    assert.deepEqual(prod.triggers.crons, ["*/5 * * * *"]);
     assert.ok(prod.assets.run_worker_first.includes("/api/*"));
     assert.equal(prod.assets.not_found_handling, "none");
     assert.notEqual(local.d1_databases[0].database_id, prod.d1_databases[0].database_id);

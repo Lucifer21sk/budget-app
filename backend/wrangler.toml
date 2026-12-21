@@ -1,7 +1,6 @@
 name = "budget-app-api"
 main = "src/index.js"
 compatibility_date = "2026-12-14"
-compatibility_flags = ["fetch_redirect_error]
 workers_dev = false
 preview_urls = false
 
@@ -44,6 +43,9 @@ crons = ["*/5 * * * *"]
 
 [env.production.observability]
 enabled = false
+
+[env.production.version_metadata]
+binding = "CF_VERSION_METADATA"
 
 [[env.production.d1_databases]]
 binding = "DB"

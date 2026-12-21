@@ -86,6 +86,13 @@ export default {
         return apiHeaders(await app.fetch(request, env, ctx), policy.secureCookies);
     },
     scheduled(_controller, env, ctx) {
-        if (deploymentPolicy(env)?.production) ctx.waitUntil(runScheduledInvestments(env));
+        if (env.APP_ENV !== "production") return;
+        if (!deploymentPolicy(env)) {
+            console.warn("ibkr_flex", { category: "invalid_worker_configuration", source: "cron", versionId: env.CF_VERSION_METADATA?.id });
+            return;
+        }
+        ctx.waitUntil(runScheduledInvestments(env).catch(() => {
+            console.error("ibkr_flex", { category: "unexpected_runtime_error", source: "cron", versionId: env.CF_VERSION_METADATA?.id });
+        }));
     }
 };

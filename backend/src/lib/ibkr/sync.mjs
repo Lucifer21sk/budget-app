@@ -123,7 +123,7 @@ async function saveImport(db, job, report, fxRows, config, previous) {
     await db.batch(statements);
 }
 
-export async function advanceJob(env, id, userId, request = fetch) {
+export async function advanceJob(env, id, userId, request = fetch, source = "manual") {
     const db = env.DB;
     const now = Date.now();
     const lease = crypto.randomUUID();
@@ -133,6 +133,12 @@ export async function advanceJob(env, id, userId, request = fetch) {
     `).bind(lease, now + 90_000, now, id, userId, now, now).first();
     if (!job) return;
     const args = [id, userId, lease];
+    const log = event => {
+        if (env.APP_ENV !== "production") return;
+        console.info("ibkr_flex", {
+            versionId: env.CF_VERSION_METADATA?.id, source, jobId: job.id, attempt: job.attempts, ...event
+        });
+    };
     try {
         const previous = await db.prepare("SELECT * FROM ibkr_connections WHERE user_id=?").bind(userId).first();
         const config = job.settings ? { ...previous, ...JSON.parse(job.settings) } : previous;
@@ -146,7 +152,7 @@ export async function advanceJob(env, id, userId, request = fetch) {
         catch { throw new FlexError("Worker token key is unavailable or changed. Replace the Flex token after configuring the key."); }
         const history = job.kind === "history";
         const query = history ? (config.history_query_id ?? config.query_id) : config.query_id;
-        const result = await fetchFlex({ token, query, reference: job.reference_code, from: config.from, to: config.to }, request);
+        const result = await fetchFlex({ token, query, reference: job.reference_code, from: config.from, to: config.to }, request, log);
         if (result.reference) {
             await db.prepare(`
                 UPDATE ibkr_jobs SET reference_code=?,status='waiting',due=?,lease_id=NULL,lease_until=0,error=NULL
@@ -157,6 +163,7 @@ export async function advanceJob(env, id, userId, request = fetch) {
         let report;
         try { report = parseFlexReport(result.xml, { history }); }
         catch (error) {
+            log({ category: "invalid_report", elapsedMs: Date.now() - now });
             if (error instanceof FlexError) throw error;
             throw new FlexError("IBKR returned malformed or unsupported Activity Flex XML.");
         }
@@ -174,6 +181,7 @@ export async function advanceJob(env, id, userId, request = fetch) {
         const fx = await fillHistoricalRates(db, report, request);
         await saveImport(db, job, report, fx, config, previous);
     } catch (error) {
+        if (!(error instanceof FlexError)) log({ category: "unexpected_runtime_error", elapsedMs: Date.now() - now });
         const message = error instanceof FlexError ? error.message : "The report could not be saved. Existing data was kept; try again.";
         if (error instanceof FlexError && error.retry && job.attempts < 9) {
             await db.prepare(`
@@ -190,14 +198,14 @@ export async function advanceJob(env, id, userId, request = fetch) {
     }
 }
 
-export async function runScheduledInvestments(env) {
+export async function runScheduledInvestments(env, request = fetch) {
     const db = env.DB;
     const now = Date.now();
     const pending = await db.prepare(`
         SELECT id,user_id FROM ibkr_jobs WHERE ${active} AND due<=? AND lease_until<=? ORDER BY due LIMIT 1
     `).bind(now, now).first();
     if (pending) {
-        await advanceJob(env, pending.id, pending.user_id);
+        await advanceJob(env, pending.id, pending.user_id, request, "cron");
         return;
     }
     const due = await db.prepare(`
@@ -211,5 +219,5 @@ export async function runScheduledInvestments(env) {
     if (!job) return;
     await db.prepare("UPDATE ibkr_connections SET next_sync=? WHERE user_id=? AND auto_sync=1")
         .bind(nextSync(due.sync_hour, due.sync_zone, now + 3_600_000), due.user_id).run();
-    await advanceJob(env, job.id, due.user_id);
+    await advanceJob(env, job.id, due.user_id, request, "cron");
 }
