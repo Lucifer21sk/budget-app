@@ -1,0 +1,33 @@
+name: IBKR production sync
+on:
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Budget App job ID (leave empty for a routine sync)
+        default: ''
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ibkr-production-sync
+  cancel-in-progress: false
+jobs:
+  synchronize:
+    if: github.repository == 'Lucifer21sk/budget-app' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ibkr-production
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Fetch and import when a job is available
+        env:
+          IBKR_FLEX_TOKEN: ${{ secrets.IBKR_FLEX_TOKEN }}
+          IBKR_VALUATION_QUERY_ID: ${{ secrets.IBKR_VALUATION_QUERY_ID }}
+          IBKR_HISTORICAL_QUERY_ID: ${{ secrets.IBKR_HISTORICAL_QUERY_ID }}
+          IBKR_SYNC_SECRET: ${{ secrets.IBKR_SYNC_SECRET }}
+          IBKR_SYNC_JOB: ${{ inputs.job_id }}
+        run: python3 -I .github/scripts/ibkr-sync.py

@@ -18,6 +18,7 @@ const groups = {
     corporate: "Corporate actions", "internal,transfer_unclassified,other": "Other brokerage activity"
 };
 const running = job => job && ["queued","waiting"].includes(job.status);
+const jobStatus = job => running(job) && job.phase ? job.phase : job.status;
 const stamp = value => value ? new Date(typeof value === "number" || value.includes("T")
     ? value : value.replace(" ", "T") + "Z").toLocaleString() : "—";
 
@@ -103,17 +104,21 @@ export function renderInvestmentsPage(host) {
         q('[data-action="settings"]').hidden = !connection?.connected;
         const sync = q('[data-action="sync"]');
         sync.hidden = !connection?.connected;
-        sync.disabled = running(latest) || mutating;
+        const github = state?.provider === "github";
+        sync.disabled = running(latest) || mutating || (github && !state.syncReady);
         sync.setAttribute("aria-busy", String(Boolean(running(latest))));
         const expiry = connection?.token_expires ? dateLabel(connection.token_expires) : "Not provided by IBKR";
         const coverage = state?.coverage ?? [];
+        const latestReport = latest?.report_date ?? jobs.find(job => job.report_date)?.report_date;
         box.innerHTML = `<header class="income-section-heading"><h3>${connection?.connected ? "Interactive Brokers connected" : "Interactive Brokers not connected"}</h3>
-            ${latest ? `<span>${running(latest) ? "Synchronizing…" : escape(latest.status)}</span>` : ""}</header>
+            ${latest ? `<span>${escape(jobStatus(latest))}</span>` : ""}</header>
             <dl class="investment-facts">
+              <div><dt>Provider</dt><dd>${github ? "GitHub Actions" : "Direct Flex"}</dd></div>
               <div><dt>Last successful import</dt><dd>${escape(stamp(connection?.last_success))}</dd></div>
               <div><dt>Latest valuation</dt><dd>${state?.portfolio?.valuation_date ? dateLabel(state.portfolio.valuation_date) : "—"}</dd></div>
-              <div><dt>Latest report</dt><dd>${latest?.report_date ? dateLabel(latest.report_date) : "—"}</dd></div>
-              <div><dt>Automatic sync</dt><dd>${connection?.auto_sync ? escape(stamp(connection.next_sync)) : "Off"}</dd></div>
+              <div><dt>Latest report</dt><dd>${latestReport ? dateLabel(latestReport) : "—"}</dd></div>
+              <div><dt>Automatic sync</dt><dd>${connection?.connected && connection.auto_sync ? "On" : "Off"}</dd></div>
+              ${connection?.connected && connection.auto_sync ? `<div><dt>Next expected sync</dt><dd>${escape(stamp(connection.next_sync))}</dd></div>` : ""}
               <div><dt>Token expiry</dt><dd>${expiry}</dd></div>
             </dl>
             ${latest?.error ? `<p class="form-error">${escape(latest.error)}</p>` : ""}
@@ -121,13 +126,15 @@ export function renderInvestmentsPage(host) {
                 <p class="income-muted">Imported ranges do not prove complete account history. Review gaps and unclassified records before using totals.</p>
                 <ul>${coverage.map(range => `<li>${dateLabel(range.from_date)}–${dateLabel(range.to_date)} · ${range.warnings} incomplete or unclassified records</li>`).join("")}</ul></details>` : ""}
             ${jobs.length ? `<details><summary>Synchronization history</summary><ul>${jobs.map(job => `<li>
-                ${escape(job.kind)} · ${escape(job.status)} · ${escape(stamp(job.started_at))}–${escape(stamp(job.completed_at))} ·
+                ${escape(job.kind)} · ${escape(jobStatus(job))} · ${escape(job.trigger_source ?? "manual")} · ${escape(stamp(job.started_at))}–${escape(stamp(job.completed_at))} ·
                 ${job.imported} imported, ${job.updated} updated, ${job.duplicates} duplicates
                 ${job.report_date ? ` · Report ${dateLabel(job.report_date)}` : ""}
+                ${job.requested_from ? ` · ${dateLabel(job.requested_from)}–${dateLabel(job.requested_to)}` : ""}
+                ${/^[1-9]\d{0,19}$/.test(job.workflow_run ?? "") ? ` · <a href="https://github.com/Lucifer21sk/budget-app/actions/runs/${job.workflow_run}" target="_blank" rel="noopener noreferrer">Workflow run</a>` : ""}
                 ${job.error ? ` · ${escape(job.error)}` : ""}</li>`).join("")}</ul></details>` : ""}`;
         const setup = q("[data-setup]");
         setup.hidden = Boolean(connection?.connected);
-        if (!setup.hidden && !setup.firstElementChild) setup.innerHTML = connectScreen(connection);
+        if (!setup.hidden && !setup.firstElementChild) setup.innerHTML = connectScreen(connection, { github, ready: state?.syncReady });
         setup.querySelectorAll("button").forEach(button => { button.disabled = Boolean(running(latest)) || mutating; });
         window.lucide?.createIcons();
     }
@@ -201,8 +208,10 @@ export function renderInvestmentsPage(host) {
     function schedule() {
         clearTimeout(timer);
         if (!isCurrent() || !running(currentJob)) return;
-        if (advances >= 12) {
-            status("Synchronization is queued. The scheduled Worker can resume it, or use Retry to check again.", true);
+        const github = currentJob.provider === "github";
+        if (advances >= (github ? 30 : 12)) {
+            status(github ? "GitHub Actions is still processing the job. Use Retry to check again." :
+                "Synchronization is queued. The scheduled Worker can resume it, or use Retry to check again.", true);
             return;
         }
         const id = currentJob.id;
@@ -210,7 +219,8 @@ export function renderInvestmentsPage(host) {
             if (!isCurrent()) return;
             advances++;
             try {
-                const result = await ibkrRequest(`/sync/${id}/advance`, "POST", {});
+                const result = github ? await ibkrRequest(`/sync/${id}`) :
+                    await ibkrRequest(`/sync/${id}/advance`, "POST", {});
                 if (!isCurrent()) return;
                 currentJob = result.job;
                 renderConnection();
@@ -222,7 +232,7 @@ export function renderInvestmentsPage(host) {
             } catch (error) {
                 if (isCurrent()) status(error.message || "Could not check synchronization.", true);
             }
-        }, Math.max(1000, Math.min(20_000, currentJob.due - Date.now() + 100)));
+        }, github ? 5000 : Math.max(1000, Math.min(20_000, currentJob.due - Date.now() + 100)));
     }
 
     async function start(path, body) {
@@ -288,6 +298,7 @@ export function renderInvestmentsPage(host) {
             if (action === "sync") await start("/sync", {});
             else if (action === "retry") { advances = 0; await load(); }
             else if (action === "settings") showSettings(dialog, state.connection, {
+                github: state.provider === "github",
                 save: data => ibkrRequest("/settings", "PATCH", data), replace: data => start("/connection", data),
                 disconnect: () => ibkrRequest("/connection", "DELETE"), backfill: data => start("/sync", data)
             });

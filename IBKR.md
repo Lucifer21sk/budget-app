@@ -115,6 +115,144 @@ retry and age limits. Failed jobs do not restart: create a fresh test if the
 previous one exhausted its retries. A successful test intentionally imports
 zero records and creates no connection; use **Connect account** afterward.
 
+## Production synchronization via GitHub Actions
+
+The public `Lucifer21sk/budget-app` repository uses a dedicated `ibkr-sync.yml`
+workflow on `main`. GitHub obtains Flex XML from the documented [v3 generation](https://www.interactivebrokers.com/docs/web-api/flex-web-service/using-flex-web-service/generate-the-report)
+and [retrieval](https://www.interactivebrokers.com/docs/web-api/api-reference/get-statement)
+endpoints, keeps it in memory, and sends it to the Budget App over HTTPS. It does
+not receive a D1 credential. The Worker authenticates the callback, claims the job
+for one configured owner, checks the expected IBKR account and requested dates,
+then reuses the existing XML parser, FX calculations and atomic D1 import.
+Cloudflare Cron reconciles known GitHub runs, expires stale jobs and removes expired nonces in this mode.
+The direct-Worker instructions above are for legacy/local diagnosis, not production
+credential setup. GitHub connectivity was independently tested for this repository;
+IBKR's public Flex documentation does not guarantee access from specific hosting
+providers. If IBKR refuses an origin or restricts a token, contact IBKR rather than
+retrying through another hostname or proxy. Keep the token read-only for reporting.
+
+### Configure before merging to main
+
+1. In GitHub **Settings → Environments**, create **ibkr-production**, select
+   **Selected branches and tags**, and allow only the `main` branch, with no tag
+   rules. Do not require manual approvals for daily jobs. Keep write access
+   limited to trusted collaborators; require review of workflow changes where
+   available. Restrict allowed Actions to trusted actions; the production
+   runner only uses a commit-pinned checkout and Python's standard library.
+   Do not change repository visibility. See [GitHub environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+2. Set **environment secrets** `IBKR_FLEX_TOKEN`, `IBKR_VALUATION_QUERY_ID`,
+   `IBKR_HISTORICAL_QUERY_ID`, and `IBKR_SYNC_SECRET`. The first two reuse the
+   names and values from the diagnostic. Move the reusable values into the
+   protected environment and remove their repository-level copies when the
+   diagnostic is no longer needed; the standalone diagnostic will then no
+   longer have access to those credentials. Generate an independent 32-byte
+   random secret as **64 lowercase hex characters** in a private local terminal:
+
+   ```sh
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+   ```
+
+   Store that same value in the Worker secret below. Never paste it into chat,
+   source files, command arguments, or workflow inputs.
+3. Create a short-lived fine-grained GitHub token for **only**
+   `Lucifer21sk/budget-app` with repository permission **Actions: Read and write**
+   (plus GitHub's automatic Metadata read). This is the minimum [workflow
+   dispatch permission](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event).
+   Do not grant Contents write, D1 access, or organization permissions. The
+   workflow's built-in token has only Contents read for checkout, and checkout
+   does not persist it.
+4. While signed in as the intended production owner, open
+   `/api/finance/me` in the same browser and privately copy its `user.id`.
+   Get the expected account ID directly from IBKR Client Portal; it must
+   match the one-account Flex template and any already imported account.
+   Run from the repository root, entering values only at the prompts:
+
+   ```sh
+   cd backend
+   npx wrangler secret put IBKR_SYNC_OWNER_ID --env production
+   npx wrangler secret put IBKR_SYNC_ACCOUNT_ID --env production
+   npx wrangler secret put IBKR_SYNC_SECRET --env production
+   npx wrangler secret put IBKR_GITHUB_DISPATCH_TOKEN --env production
+   ```
+
+   Do not rotate `BETTER_AUTH_SECRET` or `IBKR_TOKEN_KEY`. Existing direct
+   connection ciphertext remains stored and is not used by the GitHub runner.
+5. Apply the additive migration **before** merging or pushing to `main` if
+   Workers Builds deploys automatically. Review the list first; the apply
+   command applies all pending migrations for the named production database:
+
+   ```sh
+   npx wrangler d1 migrations list budget-app-production --env production --remote
+   npx wrangler d1 migrations apply budget-app-production --env production --remote
+   npm run check:production
+   ```
+
+   Then let the configured Workers Builds workflow deploy `main`, or run
+   `npm run deploy:production` from a clean `main` checkout. Migration
+   `0005_ibkr_github_sync.sql` only adds columns, indexes and a nonce table.
+   For local migration testing, use `npx wrangler d1 migrations apply budget-app-db --local --persist-to .wrangler/ibkr-github-isolated`.
+
+### Connect, synchronize, and recover
+
+- **First import:** On Investments select **Connect and import**. Review the
+  budget tracking start date, automatic toggle and time zone. The app considers
+  the account connected only after a validated import. The form checks Worker
+  configuration, not the validity of GitHub or IBKR credentials; any failure
+  appears on the job. A rejected or ambiguous dispatch is never shown as an
+  import.
+- **Manual:** Select **Sync now** for the valuation query. Alternatively run
+  **IBKR production sync** on GitHub Actions from `main` with the job ID blank
+  after connecting. The app supplies a private job ID when it dispatches.
+- **History:** Open **Settings → Backfill history** after connecting. Leave both
+  dates blank to use the historical query's period, or enter a range up to 365
+  days. Start with small ranges if a report is large. Historical backfill is
+  explicit and never runs daily. Missing coverage remains visible; it is not
+  interpolated. The configured budget date is unchanged by backfill.
+- **Daily:** GitHub checks once per hour at minute 07 UTC. The Worker compares
+  the persisted due time computed in the configured time zone (default
+  08:00 Europe/Berlin), and skips if disabled, not due, or already processing.
+  Claim and next-occurrence advancement are atomic; late checks do not enqueue
+  multiple missed reports. Expect roughly 08:07 for the defaults when runners
+  start promptly; scheduling is not exact. GitHub can delay, drop, or disable
+  scheduled runs on [inactive public repositories](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+- **Failures:** Check the Investments job state and sanitized GitHub job logs.
+  A timeout during dispatch leaves the same job queued to allow a late claim.
+  Cron checks known GitHub run IDs and marks completed runs with no import as
+  failed. Interrupted or unclaimed jobs without a conclusive result expire
+  after 45 minutes (plus the next Worker Cron tick). Then initiate a new job instead of rerunning the same GitHub run
+  ID. Upload retry uses a fresh nonce and returns success without rewriting an
+  already completed job. A failed daily run does not retry the same daily
+  occurrence; use **Sync now** or wait for the next daily window.
+- **Renewal:** Replace the Flex token in the protected GitHub environment,
+  update the optional expiry reminder in Investments, and use **Sync now**.
+  Replace an expiring dispatch token with the same repository scope, using
+  `wrangler secret put IBKR_GITHUB_DISPATCH_TOKEN --env production`. Rotate the
+  HMAC secret on both sides during an idle window; mismatched versions fail
+  closed. No financial records or encryption keys need to be removed.
+
+### Free-tier estimate
+
+Standard Linux GitHub-hosted runners are [free for public repositories](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+For comparison, GitHub Free includes 2,000 monthly minutes for private repos.
+At one minute per check, 31 days are about 744 runner minutes, plus additional
+minutes for the one daily import and manual/backfill runs. Even budgeting five
+minutes for each daily import instead of one adds about 124 minutes; ten extra
+manual jobs at five minutes each add 50. No artifacts or caches are uploaded.
+GitHub minutes are shared with other workflows; check usage before changing
+visibility or frequency. The app uses about 24 scheduled claim requests per day,
+one normal upload, and up to 30 status checks per open page/job; the existing
+Worker Cron runs 288 times daily. Report uploads are capped at 650,000 bytes.
+An import uses a small number of indexed metadata queries, up to six FX lookups
+and one atomic D1 batch, with row usage proportional to report size and related
+index writes. [Workers Free](https://developers.cloudflare.com/workers/platform/limits/)
+allows 100,000 requests/day and has a 10 ms CPU budget per invocation;
+[D1 Free](https://developers.cloudflare.com/d1/platform/pricing/) includes
+5 million reads/day, 100,000 writes/day and 5 GB total storage, with
+[500 MB per database](https://developers.cloudflare.com/d1/platform/limits/).
+The byte cap does not guarantee that large or complex reports fit the CPU
+limit. Use shorter ranges if an import exhausts resources and monitor other
+application usage. No paid services are required or enabled.
+
 ## Accounting and data coverage
 
 - D1 retains legacy manual investment records behind read-only APIs. They never

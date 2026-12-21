@@ -1,37 +1,45 @@
 import { localDateKey } from "../month-navigation.js";
 import { escapeHTML as escape } from "../shared/format.js";
 
-export function connectionFields(connection = null, { token = false, lockQuery = false } = {}) {
-    const zone = connection?.sync_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
+export function connectionFields(connection = null, { token = false, lockQuery = false, github = false } = {}) {
+    const zone = connection?.sync_zone ?? (github ? "Europe/Berlin" : Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC");
     return `
         ${token ? `<label>Flex Web Service token
             <input name="token" type="password" inputmode="numeric" autocomplete="off" maxlength="48" required></label>` : ""}
         <div class="income-fields">
-            <label>Valuation query ID <input name="queryId" inputmode="numeric" pattern="[0-9]{1,20}"
+            ${github ? "" : `<label>Valuation query ID <input name="queryId" inputmode="numeric" pattern="[0-9]{1,20}"
                 value="${escape(connection?.query_id)}" ${lockQuery ? "readonly" : "required"}></label>
             <label>Historical query ID (optional)<input name="historyQueryId" inputmode="numeric" pattern="[0-9]{1,20}"
-                value="${escape(connection?.history_query_id)}"></label>
+                value="${escape(connection?.history_query_id)}"></label>`}
             <label>Budget tracking start <input name="trackingStart" type="date" required
                 value="${escape(connection?.tracking_start ?? localDateKey())}"></label>
             <label>Token expiry (optional)<input name="expires" type="date" value="${escape(connection?.token_expires)}"></label>
             <label>Preferred sync hour (0–23)<input name="hour" type="number" min="0" max="23" required
-                value="${connection?.sync_hour ?? 12}"></label>
+                value="${connection?.sync_hour ?? (github ? 8 : 12)}"></label>
             <label>Time zone <input name="timezone" value="${escape(zone)}" maxlength="80" required></label>
         </div>
-        <label class="income-checkbox"><input type="checkbox" name="autoSync" ${connection?.auto_sync ? "checked" : ""}> Sync automatically each day</label>
+        <label class="income-checkbox"><input type="checkbox" name="autoSync" ${(connection?.auto_sync ?? github) ? "checked" : ""}> Sync automatically each day</label>
     `;
 }
 
 export function connectionData(data) {
     return {
-        queryId: data.get("queryId"), historyQueryId: data.get("historyQueryId") || null,
+        ...(data.has("queryId") ? { queryId: data.get("queryId"), historyQueryId: data.get("historyQueryId") || null } : {}),
         trackingStart: data.get("trackingStart"), expires: data.get("expires") || null,
         hour: Number(data.get("hour")), timezone: data.get("timezone").trim(), autoSync: data.has("autoSync"),
         ...(data.has("token") ? { token: data.get("token").trim() } : {})
     };
 }
 
-export function connectScreen(connection) {
+export function connectScreen(connection, { github = false, ready = false } = {}) {
+    if (github) return `
+        <h3>Connect Interactive Brokers</h3>
+        <p>GitHub Actions fetches your Flex reports using repository secrets. Enter no IBKR credentials here.</p>
+        ${ready ? `<form class="income-form" data-connect>
+            ${connectionFields(connection, { github })}
+            <p class="form-error" role="alert"></p>
+            <div class="income-actions"><button class="primary-button" type="submit" value="connect">Connect and import</button></div>
+        </form>` : `<p>GitHub synchronization is not configured for this account.</p>`}`;
     return `
         <h3>Connect Interactive Brokers</h3>
         <p>In Client Portal, open Performance &amp; Reports → Flex Queries. Enable Flex Web Service and create an XML Activity Flex Query.
@@ -53,19 +61,19 @@ export function connectScreen(connection) {
         </form>`;
 }
 
-export function showSettings(dialog, connection, { save, replace, disconnect, backfill }) {
+export function showSettings(dialog, connection, { save, replace, disconnect, backfill, github = false }) {
     const view = dialog.show("IBKR settings", `
         <p class="income-muted">Changing the budget tracking date changes historical personal budgets.
             It does not change imported transactions or portfolio valuations.</p>
         <div class="income-actions">
             <button type="button" class="secondary-button" data-settings="edit">Edit settings</button>
-            <button type="button" class="secondary-button" data-settings="replace">Replace token or valuation query</button>
+            ${github ? "" : '<button type="button" class="secondary-button" data-settings="replace">Replace token or valuation query</button>'}
             <button type="button" class="secondary-button" data-settings="history">Backfill history</button>
             <button type="button" class="delete-confirm-button" data-settings="disconnect">Disconnect</button>
         </div>`);
     view.body.querySelector('[data-settings="edit"]').onclick = () => dialog.form("Synchronization settings",
-        connectionFields(connection, { lockQuery:true }), "Save settings", data => save(connectionData(data)));
-    view.body.querySelector('[data-settings="replace"]').onclick = () => dialog.form("Replace Flex credentials",
+        connectionFields(connection, { lockQuery:true, github }), "Save settings", data => save(connectionData(data)));
+    if (!github) view.body.querySelector('[data-settings="replace"]').onclick = () => dialog.form("Replace Flex credentials",
         connectionFields(connection, { token:true }), "Validate and replace", data => replace(connectionData(data)));
     view.body.querySelector('[data-settings="history"]').onclick = () => dialog.form("Backfill IBKR history",
         `<p class="income-muted">Request up to 365 days. Leave both dates blank to use the Historical query’s configured range.</p>
@@ -73,6 +81,7 @@ export function showSettings(dialog, connection, { save, replace, disconnect, ba
         <label>To <input type="date" name="to" max="${localDateKey()}"></label></div>`,
         "Queue historical import", data => backfill({ history:true, from:data.get("from"), to:data.get("to") }));
     view.body.querySelector('[data-settings="disconnect"]').onclick = () => dialog.confirm("Disconnect Interactive Brokers?",
-        "This removes the stored token and stops synchronization. Imported data and historical budget entries are retained.",
+        github ? "This stops GitHub synchronization. Imported records and your GitHub secrets are retained." :
+            "This removes the stored token and stops synchronization. Imported data and historical budget entries are retained.",
         "Disconnect", disconnect);
 }
