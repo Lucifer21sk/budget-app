@@ -1,8 +1,51 @@
 name = "budget-app-api"
 main = "src/index.js"
 compatibility_date = "2026-12-14"
+workers_dev = false
+preview_urls = false
+
+[dev]
+ip = "127.0.0.1"
+port = 8787
+
+[assets]
+directory = "../frontend"
+binding = "ASSETS"
+run_worker_first = ["/", "/index", "/index.html", "/api", "/api/*"]
+not_found_handling = "none"
+
+[vars]
+APP_ENV = "development"
+BETTER_AUTH_URL = "http://127.0.0.1:8787"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = false
 
 [[d1_databases]]
 binding = "DB"
 database_name = "budget-app-db"
 database_id = "40b6c85c-a34c-42f2-8c4f-af0e0d004065"
+remote = false
+
+[env.production]
+workers_dev = true
+preview_urls = false
+
+[env.production.vars]
+APP_ENV = "production"
+BETTER_AUTH_URL = "https://budget-app-api-production.patrik-pejchal.workers.dev"
+
+[env.production.triggers]
+crons = ["*/5 * * * *"]
+
+[env.production.observability]
+enabled = false
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "budget-app-production"
+database_id = "774c9650-57bf-4ef5-8574-07bc79c69385"
+remote = false

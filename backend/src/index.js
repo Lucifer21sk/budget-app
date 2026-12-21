@@ -5,23 +5,38 @@ import incomeSources from "./routes/income-sources.js";
 import incomeTransactions from "./routes/income-transactions.js";
 import fixedExpenses from "./routes/fixed-expenses.js";
 import everydayExpenses from "./routes/everyday-expenses.js";
+import expenses from "./routes/expenses.js";
 import savings from "./routes/savings.js";
 import investmentAccounts from "./routes/investment-accounts.js";
 import investments from "./routes/investments.js";
 import investmentTransactions from "./routes/investment-transactions.js";
+import ibkr from "./routes/ibkr.js";
+import { runScheduledInvestments } from "./lib/ibkr/sync.mjs";
 import dashboard from "./routes/dashboard.js";
+import { apiHeaders, deploymentPolicy, requestIsAllowed } from "./lib/deployment.mjs";
+import { provisionOwner } from "./routes/owner-setup.js";
 
 
 const app = new Hono();
+app.notFound(c => c.json({ error: "Not found." }, 404));
+app.onError((_error, c) => c.json({ error: "The service could not complete the request." }, 500));
+app.get("/api/config", c => c.json({ registrationEnabled: deploymentPolicy(c.env).registration }));
 app.route("/api/finance/income-sources", incomeSources);
 app.route("/api/finance/income-transactions", incomeTransactions);
 app.route("/api/finance/dashboard", dashboard);
 app.route("/api/finance/fixed-expenses", fixedExpenses);
 app.route("/api/finance/everyday-expenses", everydayExpenses);
+app.route("/api/finance/expenses", expenses);
 app.route("/api/finance/savings", savings);
+for (const path of ["investment-accounts", "investments", "investment-transactions"]) {
+    app.use(`/api/finance/${path}/*`, requireAuth, (c, next) => {
+        return c.req.method === "GET" ? next() : c.json({ error: "Legacy investment records are read-only." }, 405);
+    });
+}
 app.route("/api/finance/investment-accounts", investmentAccounts);
 app.route("/api/finance/investments", investments);
 app.route("/api/finance/investment-transactions", investmentTransactions);
+app.route("/api/finance/ibkr", ibkr);
 
 
 // Health check
@@ -32,25 +47,7 @@ app.get("/api/health", (c) => {
     });
 });
 
-// Database connection test
-app.get("/api/db-test", async (c) => {
-    try {
-        const result = await c.env.DB
-            .prepare("SELECT 1 AS test")
-            .first();
-
-        return c.json({
-            status: "ok",
-            database: "connected",
-            result
-        });
-    } catch (error) {
-        return c.json({
-            status: "error",
-            message: error.message
-        }, 500);
-    }
-});
+app.post("/api/setup/account", provisionOwner);
 
 // Authentication routes
 app.on(["GET", "POST"], "/api/auth/*", (c) => {
@@ -72,4 +69,23 @@ app.get("/api/finance/me", requireAuth, (c) => {
     });
 });
 
-export default app;
+export default {
+    async fetch(request, env, ctx) {
+        const policy = deploymentPolicy(env);
+        if (!policy) return apiHeaders(Response.json({ error: "Application configuration is unavailable." }, { status: 503 }), false);
+        const url = new URL(request.url);
+        const shellRequest = !/^\/api(?:\/|$)/.test(url.pathname) && ["GET", "HEAD"].includes(request.method);
+        if (shellRequest && policy.production && url.protocol === "http:") {
+            url.protocol = "https:";
+            if (url.origin === policy.origin) return Response.redirect(url, 308);
+        }
+        if (!requestIsAllowed(request, policy)) {
+            return apiHeaders(Response.json({ error: "Request origin is not allowed." }, { status: 403 }), policy.secureCookies);
+        }
+        if (shellRequest && env.ASSETS) return env.ASSETS.fetch(request);
+        return apiHeaders(await app.fetch(request, env, ctx), policy.secureCookies);
+    },
+    scheduled(_controller, env, ctx) {
+        if (deploymentPolicy(env)?.production) ctx.waitUntil(runScheduledInvestments(env));
+    }
+};

@@ -1,252 +1,154 @@
-
-import { Hono } from "hono";
+﻿import { Hono } from "hono";
 import { requireAuth } from "../middleware/require-auth.js";
+import {
+    followingDay, readBody, scheduledOn, sourceAt, todayKey, validAmount, validCategory,
+    validCurrency, validDate, validId, validMonth, validNotes, validText, withEurAmounts
+} from "../lib/income.js";
 
 const incomeTransactions = new Hono();
-
 incomeTransactions.use("*", requireAuth);
 
-// GET all income transactions
 incomeTransactions.get("/", async (c) => {
-    const user = c.get("user");
+    const month = c.req.query("month");
+    if (month !== undefined && !validMonth(month)) return c.json({ error: "Invalid month." }, 400);
+    const db = c.env.DB;
+    const userId = c.get("user").id;
+    const scope = month ? "AND income_date BETWEEN ? AND ?" : "";
+    const args = month ? [userId, `${month}-01`, `${month}-31`] : [userId];
 
-    const result = await c.env.DB.prepare(`
-        SELECT *
-        FROM income_transactions
-        WHERE user_id = ?
+    if (c.req.query("summary") === "monthly") {
+        const { results } = await db.prepare(`
+            SELECT substr(income_date, 1, 7) AS month, currency,
+                SUM(CASE WHEN income_source_id IS NOT NULL THEN amount_cents ELSE 0 END) AS recurring_cents,
+                SUM(CASE WHEN income_source_id IS NULL THEN amount_cents ELSE 0 END) AS additional_cents
+            FROM income_transactions WHERE user_id = ? ${scope}
+            GROUP BY month, currency ORDER BY month
+        `).bind(...args).all();
+        return c.json({ success: true, months: results });
+    }
+
+    const { results } = await db.prepare(`
+        SELECT * FROM income_transactions WHERE user_id = ? ${scope}
         ORDER BY income_date DESC, id DESC
-    `).bind(user.id).all();
-
-    return c.json({
-        success: true,
-        transactions: result.results
-    });
+    `).bind(...args).all();
+    return c.json({ success: true, transactions: await withEurAmounts(results, "amount_cents") });
 });
 
-// CREATE income transaction
+function validate(payment) {
+    if (!validText(payment.description, 100)) return "Enter an income name (up to 100 characters).";
+    if (!validAmount(payment.amount_cents)) return "Enter a positive amount in cents.";
+    if (!validCurrency(payment.currency)) return "Invalid currency.";
+    if (!validDate(payment.income_date)) return "Invalid payment date.";
+    if (!validCategory(payment.category)) return "Invalid category.";
+    if (!validNotes(payment.notes)) return "Notes must be at most 1,000 characters.";
+    return null;
+}
+
+const fields = {
+    description: "description", amountCents: "amount_cents", currency: "currency",
+    incomeDate: "income_date", category: "category", notes: "notes"
+};
+
+function readChanges(body) {
+    return Object.fromEntries(Object.entries(fields)
+        .filter(([key]) => Object.hasOwn(body, key))
+        .map(([key, field]) => [field, body[key]]));
+}
+
 incomeTransactions.post("/", async (c) => {
-    const user = c.get("user");
-    const body = await c.req.json().catch(() => null);
-
-    if (!body) {
-        return c.json({ error: "Invalid JSON body" }, 400);
+    const body = await readBody(c);
+    if (!body) return c.json({ error: "Invalid JSON body." }, 400);
+    const db = c.env.DB;
+    const userId = c.get("user").id;
+    const sourceId = body.incomeSourceId ?? null;
+    const scheduledDate = body.scheduledDate ?? null;
+    const updateFuture = body.updateFutureAmount ?? false;
+    if (typeof updateFuture !== "boolean" ||
+        (sourceId === null && (scheduledDate !== null || updateFuture)) ||
+        (sourceId !== null && (!validId(sourceId) || !validDate(scheduledDate)))) {
+        return c.json({ error: "Recurring confirmations require a valid source and scheduled date." }, 400);
     }
 
-    const description =
-        typeof body.description === "string"
-            ? body.description.trim()
-            : "";
-
-    const amountCents = body.amountCents;
-    const currency = body.currency ?? "EUR";
-    const incomeDate = body.incomeDate;
-    const incomeSourceId = body.incomeSourceId ?? null;
-
-    if (!description) {
-        return c.json({ error: "Description is required" }, 400);
+    let source = null;
+    if (sourceId !== null) {
+        source = await sourceAt(db, userId, sourceId, scheduledDate);
+        if (!source) return c.json({ error: "Income source not found." }, 404);
+        if (!scheduledOn(source, scheduledDate)) return c.json({ error: "This occurrence is not scheduled." }, 409);
+        if (updateFuture && source.archived_at) return c.json({ error: "An archived source cannot be updated." }, 409);
     }
 
-    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
-        return c.json({ error: "Invalid amountCents" }, 400);
+    const payment = {
+        description: source?.name, currency: source?.currency ?? "EUR",
+        category: source?.category ?? "other", notes: null, ...readChanges(body)
+    };
+    if (source && payment.currency !== source.currency) {
+        return c.json({ error: "Confirmation must use the scheduled payment currency." }, 400);
     }
+    const error = validate(payment);
+    if (error) return c.json({ error }, 400);
 
-    if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) {
-        return c.json({ error: "Invalid currency" }, 400);
-    }
+    const nextDay = updateFuture ? followingDay(scheduledDate) : null;
+    const futureFrom = nextDay && (nextDay > todayKey() ? nextDay : todayKey());
+    if (futureFrom && !validDate(futureFrom)) return c.json({ error: "Invalid future effective date." }, 400);
 
-    if (
-        typeof incomeDate !== "string" ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(incomeDate) ||
-        Number.isNaN(Date.parse(`${incomeDate}T00:00:00Z`)) ||
-        new Date(`${incomeDate}T00:00:00Z`).toISOString().slice(0, 10) !== incomeDate
-    ) {
-        return c.json({ error: "Invalid incomeDate. Use YYYY-MM-DD." }, 400);
-    }
-
-    // Verify that the income source belongs to this user.
-    if (incomeSourceId !== null) {
-        if (!Number.isSafeInteger(incomeSourceId) || incomeSourceId <= 0) {
-            return c.json({ error: "Invalid incomeSourceId" }, 400);
-        }
-
-        const source = await c.env.DB.prepare(`
-            SELECT id
-            FROM income_sources
-            WHERE id = ? AND user_id = ?
-        `).bind(incomeSourceId, user.id).first();
-
-        if (!source) {
-            return c.json({ error: "Income source not found" }, 404);
-        }
-    }
-
-    const result = await c.env.DB.prepare(`
-        INSERT INTO income_transactions (
-            user_id,
-            income_source_id,
-            description,
-            amount_cents,
-            currency,
-            income_date
+    const created = await db.prepare(`
+        INSERT INTO income_transactions
+            (user_id, income_source_id, description, amount_cents, currency, income_date,
+             category, notes, scheduled_date, expected_amount_cents, future_amount_from)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE ? IS NULL OR EXISTS (
+            SELECT 1 FROM income_sources WHERE id = ? AND user_id = ? AND revision = ?
         )
-        VALUES (?, ?, ?, ?, ?, ?)
-    `).bind(
-        user.id,
-        incomeSourceId,
-        description,
-        amountCents,
-        currency,
-        incomeDate
-    ).run();
+        ON CONFLICT(income_source_id, scheduled_date) WHERE scheduled_date IS NOT NULL DO NOTHING
+        RETURNING *
+    `).bind(userId, sourceId, payment.description.trim(), payment.amount_cents, payment.currency,
+        payment.income_date, payment.category, payment.notes, scheduledDate, source?.amount_cents ?? null,
+        futureFrom, sourceId, sourceId, userId, source?.revision ?? null).first();
 
-    const created = await c.env.DB.prepare(`
-        SELECT *
-        FROM income_transactions
-        WHERE id = ? AND user_id = ?
-    `).bind(result.meta.last_row_id, user.id).first();
-
-    return c.json({
-        success: true,
-        transaction: created
-    }, 201);
+    if (!created) return c.json({ error: "Payment already confirmed or source changed. Refresh and try again." }, 409);
+    return c.json({ success: true, transaction: created }, 201);
 });
 
-// UPDATE income transaction
 incomeTransactions.patch("/:id", async (c) => {
-    const user = c.get("user");
     const id = Number(c.req.param("id"));
-    const body = await c.req.json().catch(() => null);
-
-    if (!Number.isSafeInteger(id) || id <= 0) {
-        return c.json({ error: "Invalid transaction ID" }, 400);
+    if (!validId(id)) return c.json({ error: "Invalid transaction ID." }, 400);
+    const body = await readBody(c);
+    if (!body) return c.json({ error: "Invalid JSON body." }, 400);
+    if (Object.hasOwn(body, "incomeSourceId") || Object.hasOwn(body, "scheduledDate")) {
+        return c.json({ error: "The scheduled payment link cannot be edited." }, 400);
     }
 
-    if (!body || Object.keys(body).length === 0) {
-        return c.json({ error: "No update data provided" }, 400);
+    const db = c.env.DB;
+    const userId = c.get("user").id;
+    const existing = await db.prepare("SELECT * FROM income_transactions WHERE id = ? AND user_id = ?")
+        .bind(id, userId).first();
+    if (!existing) return c.json({ error: "Transaction not found." }, 404);
+
+    const changes = readChanges(body);
+    const columns = Object.keys(changes);
+    if (!columns.length) return c.json({ error: "No editable fields." }, 400);
+    if (changes.currency !== undefined && changes.currency !== existing.currency && existing.scheduled_date) {
+        return c.json({ error: "A confirmation's currency cannot be changed." }, 400);
     }
+    const error = validate({ ...existing, ...changes });
+    if (error) return c.json({ error }, 400);
+    if (changes.description !== undefined) changes.description = changes.description.trim();
 
-    const existing = await c.env.DB.prepare(`
-        SELECT *
-        FROM income_transactions
-        WHERE id = ? AND user_id = ?
-    `).bind(id, user.id).first();
-
-    if (!existing) {
-        return c.json({ error: "Transaction not found" }, 404);
-    }
-
-    const updates = [];
-    const values = [];
-
-    if (body.description !== undefined) {
-        if (typeof body.description !== "string" || !body.description.trim()) {
-            return c.json({ error: "Invalid description" }, 400);
-        }
-        updates.push("description = ?");
-        values.push(body.description.trim());
-    }
-
-    if (body.amountCents !== undefined) {
-        if (!Number.isSafeInteger(body.amountCents) || body.amountCents <= 0) {
-            return c.json({ error: "Invalid amountCents" }, 400);
-        }
-        updates.push("amount_cents = ?");
-        values.push(body.amountCents);
-    }
-
-    if (body.currency !== undefined) {
-        if (typeof body.currency !== "string" || !/^[A-Z]{3}$/.test(body.currency)) {
-            return c.json({ error: "Invalid currency" }, 400);
-        }
-        updates.push("currency = ?");
-        values.push(body.currency);
-    }
-
-    if (body.incomeDate !== undefined) {
-        const date = body.incomeDate;
-
-        if (
-            typeof date !== "string" ||
-            !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-            Number.isNaN(Date.parse(`${date}T00:00:00Z`)) ||
-            new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date
-        ) {
-            return c.json({ error: "Invalid incomeDate" }, 400);
-        }
-
-        updates.push("income_date = ?");
-        values.push(date);
-    }
-
-    if (body.incomeSourceId !== undefined) {
-        const sourceId = body.incomeSourceId;
-
-        if (sourceId !== null) {
-            if (!Number.isSafeInteger(sourceId) || sourceId <= 0) {
-                return c.json({ error: "Invalid incomeSourceId" }, 400);
-            }
-
-            const source = await c.env.DB.prepare(`
-                SELECT id
-                FROM income_sources
-                WHERE id = ? AND user_id = ?
-            `).bind(sourceId, user.id).first();
-
-            if (!source) {
-                return c.json({ error: "Income source not found" }, 404);
-            }
-        }
-
-        updates.push("income_source_id = ?");
-        values.push(sourceId);
-    }
-
-    if (updates.length === 0) {
-        return c.json({ error: "No valid fields provided" }, 400);
-    }
-
-    values.push(id, user.id);
-
-    await c.env.DB.prepare(`
-        UPDATE income_transactions
-        SET ${updates.join(", ")}
-        WHERE id = ? AND user_id = ?
-    `).bind(...values).run();
-
-    const updated = await c.env.DB.prepare(`
-        SELECT *
-        FROM income_transactions
-        WHERE id = ? AND user_id = ?
-    `).bind(id, user.id).first();
-
-    return c.json({
-        success: true,
-        transaction: updated
-    });
+    const transaction = await db.prepare(`
+        UPDATE income_transactions SET ${columns.map(column => `${column} = ?`).join(", ")}
+        WHERE id = ? AND user_id = ? RETURNING *
+    `).bind(...columns.map(column => changes[column]), id, userId).first();
+    if (!transaction) return c.json({ error: "Transaction not found." }, 404);
+    return c.json({ success: true, transaction });
 });
 
-// DELETE income transaction
 incomeTransactions.delete("/:id", async (c) => {
-    const user = c.get("user");
     const id = Number(c.req.param("id"));
-
-    if (!Number.isSafeInteger(id) || id <= 0) {
-        return c.json({ error: "Invalid transaction ID" }, 400);
-    }
-
-    const result = await c.env.DB.prepare(`
-        DELETE FROM income_transactions
-        WHERE id = ? AND user_id = ?
-    `).bind(id, user.id).run();
-
-    if (result.meta.changes === 0) {
-        return c.json({ error: "Transaction not found" }, 404);
-    }
-
-    return c.json({
-        success: true,
-        message: "Income transaction deleted"
-    });
+    if (!validId(id)) return c.json({ error: "Invalid transaction ID." }, 400);
+    const result = await c.env.DB.prepare("DELETE FROM income_transactions WHERE id = ? AND user_id = ?")
+        .bind(id, c.get("user").id).run();
+    if (!result.meta.changes) return c.json({ error: "Transaction not found." }, 404);
+    return c.json({ success: true });
 });
 
 export default incomeTransactions;

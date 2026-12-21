@@ -1,230 +1,196 @@
-
-import { Hono } from "hono";
+﻿import { Hono } from "hono";
 import { requireAuth } from "../middleware/require-auth.js";
+import {
+    daysInMonth, frequencies, readBody, scheduledOn, sourceAt, sourceFields,
+    todayKey, validAmount, validCategory, validCurrency, validDate, validId,
+    validMonth, validNotes, validText, withEurAmounts
+} from "../lib/income.js";
 
 const incomeSources = new Hono();
-
 incomeSources.use("*", requireAuth);
 
-const allowedFrequencies = [
-    "weekly",
-    "monthly",
-    "quarterly",
-    "yearly"
-];
+const fields = {
+    name: "name", amountCents: "amount_cents", currency: "currency", category: "category",
+    frequency: "frequency", startDate: "start_date", endDate: "end_date",
+    monthlyDay: "monthly_day", isActive: "is_active", notes: "notes"
+};
 
-// GET all income sources belonging to the logged-in user
+function readChanges(body) {
+    return Object.fromEntries(Object.entries(fields)
+        .filter(([key]) => Object.hasOwn(body, key))
+        .map(([key, field]) => [field, body[key]]));
+}
+
+function validate(source) {
+    if (!validText(source.name, 100)) return "Enter an income name (up to 100 characters).";
+    if (!validAmount(source.amount_cents)) return "Enter a positive amount in cents.";
+    if (!validCurrency(source.currency)) return "Invalid currency.";
+    if (!validCategory(source.category)) return "Invalid category.";
+    if (!frequencies.includes(source.frequency)) return "Invalid frequency.";
+    if (!validDate(source.start_date)) return "Invalid start date.";
+    if (source.end_date !== null && (!validDate(source.end_date) || source.end_date < source.start_date)) {
+        return "End date must be on or after the start date.";
+    }
+    if (source.frequency === "monthly" && (!Number.isInteger(source.monthly_day) ||
+        source.monthly_day < 0 || source.monthly_day > 31)) return "Invalid monthly payment day.";
+    if (typeof source.is_active !== "boolean") return "Invalid active status.";
+    if (!validNotes(source.notes)) return "Notes must be at most 1,000 characters.";
+    return null;
+}
+
+function sourceValues(source) {
+    return sourceFields.map(field => source[field]);
+}
+
+function paymentKey(sourceId, date) {
+    return `${sourceId}/${date}`;
+}
+
+async function monthlyPayments(db, userId, month) {
+    const [versions, receipts] = await db.batch([
+        db.prepare(`
+            SELECT v.* FROM income_source_versions v
+            JOIN income_sources s ON s.id = v.source_id
+            WHERE s.user_id = ? AND v.effective_date <= ?
+            ORDER BY v.effective_date DESC
+        `).bind(userId, `${month}-31`),
+        db.prepare(`
+            SELECT id, income_source_id, scheduled_date, expected_amount_cents, currency
+            FROM income_transactions
+            WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?
+        `).bind(userId, `${month}-01`, `${month}-31`)
+    ]);
+
+    const confirmed = new Map(receipts.results.map(receipt =>
+        [paymentKey(receipt.income_source_id, receipt.scheduled_date), receipt]));
+    const payments = [];
+    for (let day = 1; day <= daysInMonth(month); day++) {
+        const date = `${month}-${String(day).padStart(2, "0")}`;
+        const seen = new Set();
+        for (const version of versions.results) {
+            if (version.effective_date > date || seen.has(version.source_id)) continue;
+            seen.add(version.source_id);
+            const key = paymentKey(version.source_id, date);
+            if (confirmed.has(key) || !scheduledOn(version, date)) continue;
+            payments.push({
+                source_id: version.source_id, name: version.name, category: version.category,
+                scheduled_date: date, expected_amount_cents: version.amount_cents,
+                currency: version.currency, confirmed: false
+            });
+        }
+    }
+
+    return payments.concat(receipts.results.map(receipt => ({
+        ...receipt, source_id: receipt.income_source_id, confirmed: true
+    })));
+}
+
 incomeSources.get("/", async (c) => {
-    const user = c.get("user");
+    const db = c.env.DB;
+    const userId = c.get("user").id;
+    const month = c.req.query("month");
+    if (month !== undefined && !validMonth(month)) return c.json({ error: "Invalid month." }, 400);
 
-    const result = await c.env.DB.prepare(`
-        SELECT *
-        FROM income_sources
-        WHERE user_id = ?
-        ORDER BY created_at DESC
-    `).bind(user.id).all();
-
-    return c.json({
-        success: true,
-        incomeSources: result.results
-    });
-});
-
-// CREATE a new income source
-incomeSources.post("/", async (c) => {
-    const user = c.get("user");
-    const body = await c.req.json().catch(() => null);
-
-    if (!body) {
-        return c.json({ error: "Invalid JSON body" }, 400);
-    }
-
-    const name = typeof body.name === "string" ? body.name.trim() : "";
-    const amountCents = body.amountCents;
-    const currency = body.currency ?? "EUR";
-    const frequency = body.frequency ?? "monthly";
-    const nextPaymentDate = body.nextPaymentDate ?? null;
-
-    if (!name) {
-        return c.json({ error: "Name is required" }, 400);
-    }
-
-    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
-        return c.json({ error: "amountCents must be a positive integer" }, 400);
-    }
-
-    if (!/^[A-Z]{3}$/.test(currency)) {
-        return c.json({ error: "Currency must be a three-letter uppercase code" }, 400);
-    }
-
-    if (!allowedFrequencies.includes(frequency)) {
-        return c.json({ error: "Invalid frequency" }, 400);
-    }
-
-    if (
-        nextPaymentDate !== null &&
-        (typeof nextPaymentDate !== "string" ||
-         !/^\d{4}-\d{2}-\d{2}$/.test(nextPaymentDate))
-    ) {
-        return c.json({ error: "Invalid nextPaymentDate. Use YYYY-MM-DD." }, 400);
-    }
-
-    const result = await c.env.DB.prepare(`
-        INSERT INTO income_sources (
-            user_id,
-            name,
-            amount_cents,
-            currency,
-            frequency,
-            next_payment_date
+    const list = await db.prepare(`
+        SELECT v.*, s.id, s.user_id, s.created_at,
+               v.start_date AS next_payment_date
+        FROM income_sources s JOIN income_source_versions v ON v.source_id = s.id
+        WHERE s.user_id = ? AND s.archived_at IS NULL AND v.effective_date = (
+            SELECT MAX(effective_date) FROM income_source_versions
+            WHERE source_id = s.id AND effective_date <= ?
         )
-        VALUES (?, ?, ?, ?, ?, ?)
-    `).bind(
-        user.id,
-        name,
-        amountCents,
-        currency,
-        frequency,
-        nextPaymentDate
-    ).run();
+        ORDER BY s.created_at DESC, s.id DESC
+    `).bind(userId, todayKey()).all();
 
-    const created = await c.env.DB.prepare(`
-        SELECT *
-        FROM income_sources
-        WHERE id = ? AND user_id = ?
-    `).bind(result.meta.last_row_id, user.id).first();
-
-    return c.json({
-        success: true,
-        incomeSource: created
-    }, 201);
+    const payments = month === undefined ? undefined
+        : await withEurAmounts(await monthlyPayments(db, userId, month), "expected_amount_cents");
+    return c.json({ success: true, incomeSources: list.results, payments });
 });
 
-// UPDATE an existing income source
-incomeSources.patch("/:id", async (c) => {
-    const user = c.get("user");
+incomeSources.post("/", async (c) => {
+    const body = await readBody(c);
+    if (!body) return c.json({ error: "Invalid JSON body." }, 400);
+
+    const start = body.startDate ?? body.nextPaymentDate ?? todayKey();
+    const source = {
+        category: "salary", currency: "EUR", frequency: "monthly", start_date: start,
+        end_date: null, monthly_day: Number(String(start).slice(8)), is_active: true,
+        notes: null, ...readChanges(body)
+    };
+    const error = validate(source);
+    if (error) return c.json({ error }, 400);
+
+    source.name = source.name.trim();
+    if (source.frequency !== "monthly") source.monthly_day = null;
+    const db = c.env.DB;
+    const userId = c.get("user").id;
+    const [insert] = await db.batch([
+        db.prepare(`
+            INSERT INTO income_sources (user_id, name, amount_cents, currency, frequency, next_payment_date, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).bind(userId, source.name, source.amount_cents, source.currency,
+            source.frequency === "biweekly" ? "weekly" : source.frequency, source.start_date, +source.is_active),
+        db.prepare(`
+            INSERT INTO income_source_versions (source_id, effective_date, ${sourceFields.join(", ")})
+            VALUES (last_insert_rowid(), '0001-01-01', ${sourceFields.map(() => "?").join(", ")})
+        `).bind(...sourceValues({ ...source, is_active: +source.is_active }))
+    ]);
+
+    const created = await sourceAt(db, userId, insert.meta.last_row_id, todayKey());
+    return c.json({ success: true, incomeSource: created }, 201);
+});
+
+async function reviseSource(c, archive = false) {
     const id = Number(c.req.param("id"));
-    const body = await c.req.json().catch(() => null);
+    if (!validId(id)) return c.json({ error: "Invalid source ID." }, 400);
+    const db = c.env.DB;
+    const userId = c.get("user").id;
+    const today = todayKey();
+    const current = await sourceAt(db, userId, id, today);
+    if (!current || current.archived_at) return c.json({ error: "Income source not found." }, 404);
 
-    if (!Number.isSafeInteger(id) || id <= 0) {
-        return c.json({ error: "Invalid income source ID" }, 400);
+    const body = archive ? { isActive: false } : await readBody(c);
+    if (!body) return c.json({ error: "Invalid JSON body." }, 400);
+    const changes = readChanges(body);
+    if (body.nextPaymentDate && body.startDate === undefined) changes.start_date = body.nextPaymentDate;
+    if (!Object.keys(changes).length) return c.json({ error: "No editable fields." }, 400);
+
+    const source = { ...current, is_active: Boolean(current.is_active), ...changes };
+    if (source.frequency === "monthly" && source.monthly_day === null && changes.monthly_day === undefined) {
+        source.monthly_day = Number(String(source.start_date).slice(8));
     }
+    const error = validate(source);
+    if (error) return c.json({ error }, 400);
 
-    if (!body || Object.keys(body).length === 0) {
-        return c.json({ error: "No update data provided" }, 400);
-    }
+    source.name = source.name.trim();
+    source.is_active = +source.is_active;
+    if (source.frequency !== "monthly") source.monthly_day = null;
+    if (changes.frequency !== undefined || changes.monthly_day !== undefined) changes.monthly_day = source.monthly_day;
+    const changedFields = Object.keys(changes);
+    const revisionGuard = "SELECT 1 FROM income_sources WHERE id = ? AND user_id = ? AND revision = ?";
+    const guard = [id, userId, current.revision];
+    const [, , updated] = await db.batch([
+        db.prepare(`
+            INSERT INTO income_source_versions (source_id, effective_date, ${sourceFields.join(", ")})
+            SELECT ?, ?, ${sourceFields.map(() => "?").join(", ")} WHERE EXISTS (${revisionGuard})
+            ON CONFLICT(source_id, effective_date) DO UPDATE SET
+                ${sourceFields.map(field => `${field} = excluded.${field}`).join(", ")}
+        `).bind(id, today, ...sourceValues(source), ...guard),
+        db.prepare(`
+            UPDATE income_source_versions SET ${changedFields.map(field => `${field} = ?`).join(", ")}
+            WHERE source_id = ? AND effective_date > ? AND EXISTS (${revisionGuard})
+        `).bind(...changedFields.map(field => source[field]), id, today, ...guard),
+        db.prepare(`
+            UPDATE income_sources SET revision = revision + 1, archived_at = ?
+            WHERE id = ? AND user_id = ? AND revision = ?
+        `).bind(archive ? today : null, ...guard)
+    ]);
+    if (!updated.meta.changes) return c.json({ error: "Source changed. Refresh and try again." }, 409);
 
-    const existing = await c.env.DB.prepare(`
-        SELECT *
-        FROM income_sources
-        WHERE id = ? AND user_id = ?
-    `).bind(id, user.id).first();
+    return c.json({ success: true, incomeSource: await sourceAt(db, userId, id, today) });
+}
 
-    if (!existing) {
-        return c.json({ error: "Income source not found" }, 404);
-    }
-
-    const updates = [];
-    const values = [];
-
-    if (body.name !== undefined) {
-        if (typeof body.name !== "string" || !body.name.trim()) {
-            return c.json({ error: "Invalid name" }, 400);
-        }
-        updates.push("name = ?");
-        values.push(body.name.trim());
-    }
-
-    if (body.amountCents !== undefined) {
-        if (!Number.isSafeInteger(body.amountCents) || body.amountCents <= 0) {
-            return c.json({ error: "Invalid amountCents" }, 400);
-        }
-        updates.push("amount_cents = ?");
-        values.push(body.amountCents);
-    }
-
-    if (body.currency !== undefined) {
-        if (typeof body.currency !== "string" || !/^[A-Z]{3}$/.test(body.currency)) {
-            return c.json({ error: "Invalid currency" }, 400);
-        }
-        updates.push("currency = ?");
-        values.push(body.currency);
-    }
-
-    if (body.frequency !== undefined) {
-        if (!allowedFrequencies.includes(body.frequency)) {
-            return c.json({ error: "Invalid frequency" }, 400);
-        }
-        updates.push("frequency = ?");
-        values.push(body.frequency);
-    }
-
-    if (body.nextPaymentDate !== undefined) {
-        if (
-            body.nextPaymentDate !== null &&
-            (typeof body.nextPaymentDate !== "string" ||
-             !/^\d{4}-\d{2}-\d{2}$/.test(body.nextPaymentDate))
-        ) {
-            return c.json({ error: "Invalid nextPaymentDate" }, 400);
-        }
-        updates.push("next_payment_date = ?");
-        values.push(body.nextPaymentDate);
-    }
-
-    if (body.isActive !== undefined) {
-        if (typeof body.isActive !== "boolean") {
-            return c.json({ error: "isActive must be true or false" }, 400);
-        }
-        updates.push("is_active = ?");
-        values.push(body.isActive ? 1 : 0);
-    }
-
-    if (updates.length === 0) {
-        return c.json({ error: "No valid fields provided" }, 400);
-    }
-
-    values.push(id, user.id);
-
-    await c.env.DB.prepare(`
-        UPDATE income_sources
-        SET ${updates.join(", ")}
-        WHERE id = ? AND user_id = ?
-    `).bind(...values).run();
-
-    const updated = await c.env.DB.prepare(`
-        SELECT *
-        FROM income_sources
-        WHERE id = ? AND user_id = ?
-    `).bind(id, user.id).first();
-
-    return c.json({
-        success: true,
-        incomeSource: updated
-    });
-});
-
-// DELETE an income source
-incomeSources.delete("/:id", async (c) => {
-    const user = c.get("user");
-    const id = Number(c.req.param("id"));
-
-    if (!Number.isSafeInteger(id) || id <= 0) {
-        return c.json({ error: "Invalid income source ID" }, 400);
-    }
-
-    const result = await c.env.DB.prepare(`
-        DELETE FROM income_sources
-        WHERE id = ? AND user_id = ?
-    `).bind(id, user.id).run();
-
-    if (result.meta.changes === 0) {
-        return c.json({ error: "Income source not found" }, 404);
-    }
-
-    return c.json({
-        success: true,
-        message: "Income source deleted"
-    });
-});
+incomeSources.patch("/:id", c => reviseSource(c));
+incomeSources.delete("/:id", c => reviseSource(c, true));
 
 export default incomeSources;
