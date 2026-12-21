@@ -128,6 +128,47 @@ test("coverage unions overlaps, shows legacy sections as unknown and tolerates a
     assert.equal(months[2].statement, "Future");
 });
 
+test("reviewed cash warnings clear from effective coverage without mutating the recorded warnings", () => {
+    const report = { from_date: "2026-12-01", to_date: "2026-12-18", warnings: 2,
+        evidence: { cash: true, trades: true, capital: true, warnings: { "cash:ambiguous_transfer": 1, "trade:missing_fx": 1 } } };
+    const december = coverageMonths(2026, "2026-12-18", [report], [], [])[11];
+    assert.equal(december.cash, "Complete");
+    assert.equal(december.trades, "Contains warnings");
+    assert.equal(december.capital, "Complete");
+    assert.equal(december.end, "2026-12-18");
+    assert.deepEqual(december.cashGaps, []);
+    assert.equal(december.reports[0].warnings, 2);
+    assert.equal(december.reports[0].evidence.warnings["cash:ambiguous_transfer"], 1);
+    assert.deepEqual(december.reports[0].effective_warnings, { "trade:missing_fx": 1 });
+    assert.equal(coverageMonths(2026, "2026-12-18", [report], [], ["2026-12-10"])[11].cash, "Contains warnings");
+    const legacy = { from_date: "2026-12-01", to_date: "2026-12-10", warnings: 7 };
+    const replacement = { ...report, evidence: { ...report.evidence, warnings: { "cash:ambiguous_transfer": 1 } } };
+    const replaced = coverageMonths(2026, "2026-12-18", [legacy, replacement], [], [])[11];
+    assert.equal(replaced.statement, "Complete");
+    assert.equal(replaced.reports[0].warnings, 7);
+    assert.equal(coverageMonths(2026, "2026-12-18", [legacy, replacement], [], ["2026-12-10"])[11].statement, "Contains warnings");
+});
+
+test("Change in NAV accepts explicit zero adjustments without Starting Value and diagnoses missing fields", () => {
+    const withNav = section => xml().replace(/<ChangeInNAV>[\s\S]*?<\/ChangeInNAV>/, section);
+    for (const section of [
+        '<ChangeInNAV assetTransfers="0" linkingAdjustments="0.00"/>',
+        '<ChangeInNAV><ChangeInNAV accountId="FIXTURE1" assetTransfers="0.00" linkingAdjustments="0"/></ChangeInNAV>'
+    ]) {
+        const { evidence } = parseFlexReport(withNav(section));
+        assert.equal(evidence.capital, true);
+        assert.equal(evidence.capital_adjustment, false);
+        assert.deepEqual(evidence.capital_issues, []);
+    }
+    const { evidence } = parseFlexReport(withNav('<ChangeInNAV assetTransfers="5"/>'));
+    assert.equal(evidence.capital, false);
+    assert.equal(evidence.capital_adjustment, true);
+    assert.deepEqual(evidence.capital_issues, ["linking_adjustments_missing"]);
+    assert.deepEqual(parseFlexReport(withNav("")).evidence.capital_issues, ["change_in_nav_absent"]);
+    assert.deepEqual(parseFlexReport(withNav('<ChangeInNAV toDate="20261129" assetTransfers="0" linkingAdjustments="0"/>'))
+        .evidence.capital_issues, ["change_in_nav_date_mismatch"]);
+});
+
 test("GitHub report callbacks authenticate, bind jobs to the owner, and import atomically", async () => {
     const db = database();
     const env = { DB: db, IBKR_SYNC_PROVIDER: "github", IBKR_SYNC_OWNER_ID: "owner",

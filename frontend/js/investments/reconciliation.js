@@ -1,6 +1,6 @@
 import { ibkrRequest } from "../api.js";
 import { dateLabel, escapeHTML as escape } from "../shared/format.js";
-import { euro, original } from "./views.js";
+import { capitalIssueText, euro, original } from "./views.js";
 
 const monthFormat = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" });
 const monthLabel = date => monthFormat.format(new Date(date));
@@ -29,8 +29,16 @@ function warningDetails(report) {
     const warnings = Object.entries(report.evidence.warnings ?? {});
     return warnings.length ? warnings.map(([key, count]) => {
         const [section, reason] = key.split(":");
-        return `${escape(section)}: ${warningNames[reason] ?? "Other recorded warning"} (${escape(count)})`;
+        const resolved = key === "cash:ambiguous_transfer" && report.effective_warnings &&
+            !Object.hasOwn(report.effective_warnings, key);
+        return `${escape(section)}: ${warningNames[reason] ?? "Other recorded warning"} (${escape(count)})${resolved ? " — no matching transfer remains unresolved" : ""}`;
     }).join("; ") : "No recorded warnings.";
+}
+
+function statusLabel(label, status) {
+    const tone = { Complete: "complete", Partial: "partial", "Contains warnings": "partial",
+        Missing: "missing", Future: "future" }[status] ?? "future";
+    return `<small class="coverage-status coverage-${tone}">${label}: ${escape(status)}</small>`;
 }
 
 export function mountReconciliation(dialog, { backfill, back }) {
@@ -45,11 +53,11 @@ export function mountReconciliation(dialog, { backfill, back }) {
                 <label>Year <select data-year>${years.map(value =>
                     `<option value="${value}" ${value === result.year ? "selected" : ""}>${value}</option>`).join("")}</select></label>
                 </div>
-                <p class="income-muted">NAV uses observed valuations. Trades and cash require evidence from imported statements.</p>
+                <p class="income-muted">Evaluated through ${dateLabel(result.cutoff)}. NAV uses observed valuations; other sections require statement evidence.</p>
                 <div class="ibkr-month-grid">${result.months.map((month, i) => `<button class="secondary-button ibkr-month" type="button" data-month="${i}">
                     <strong>${monthLabel(month.start)}</strong>
-                    <small>NAV: ${escape(month.valuation)}</small><small>Statements: ${escape(month.statement)}</small>
-                    <small>Trades: ${escape(month.trades)}</small><small>Cash: ${escape(month.cash)}</small>
+                    ${statusLabel("NAV", month.valuation)}${statusLabel("Statements", month.statement)}
+                    ${statusLabel("Trades", month.trades)}${statusLabel("Cash", month.cash)}${statusLabel("Capital", month.capital)}
                 </button>`).join("")}</div>`;
             view.body.querySelector("[data-back]").onclick = back;
             view.body.querySelector("[data-year]").onchange = event => coverage(Number(event.target.value));
@@ -60,7 +68,7 @@ export function mountReconciliation(dialog, { backfill, back }) {
     }
 
     function monthDetails(result, month) {
-        const ranges = [...new Map([...(month.gaps ?? []), ...(month.tradeGaps ?? []), ...(month.cashGaps ?? [])]
+        const ranges = [...new Map([...(month.gaps ?? []), ...(month.tradeGaps ?? []), ...(month.cashGaps ?? []), ...(month.capitalGaps ?? [])]
             .map(range => [`${range.from}/${range.to}`, range])).values()];
         const gapList = (label, gaps) => gaps?.length ? `<p><strong>${label}:</strong>
             ${gaps.map(gap => rangeLabel(gap.from, gap.to)).join("; ")}</p>` : "";
@@ -70,12 +78,15 @@ export function mountReconciliation(dialog, { backfill, back }) {
             <div class="income-actions"><button type="button" class="secondary-button" data-back>All months</button></div>
             <h3>Imported statement ranges</h3>
             ${month.reports?.length ? `<ul>${month.reports.map(report => `<li>${rangeLabel(report.from_date, report.to_date)}
-                <p>${warningDetails(report)}</p></li>`).join("")}</ul>` : "<p>No imported statements for these dates.</p>"}
+                <p>${warningDetails(report)}</p>
+                <small>${(report.evidence?.capital_issues ?? []).map(issue => capitalIssueText[issue]).filter(Boolean).join("; ")}</small>
+                </li>`).join("")}</ul>` : "<p>No imported statements for these dates.</p>"}
             <h3>Dates without a statement</h3>
             ${month.gaps?.length ? `<ul>${month.gaps.map(gap => `<li>${rangeLabel(gap.from, gap.to)}</li>`).join("")}</ul>`
                 : "<p>No known statement gaps for elapsed dates in this view.</p>"}
             ${gapList("Unverified trade dates", month.tradeGaps)}
             ${gapList("Unverified cash dates", month.cashGaps)}
+            ${gapList("Unverified capital dates", month.capitalGaps)}
             <h3>Related synchronization jobs</h3>
             ${jobs.length ? `<ul>${jobs.map(job => `<li>#${escape(job.id)} · ${escape(job.kind)} · ${escape(job.status)}
                 <small>Selected: ${rangeLabel(job.requested_from, job.requested_to)}. IBKR range: ${rangeLabel(job.effective_from, job.effective_to)}.

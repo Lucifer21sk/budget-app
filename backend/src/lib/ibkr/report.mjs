@@ -207,11 +207,23 @@ export function parseFlexReport(xml, { history = false } = {}) {
     const transactions = new Map();
     let warnings = 0;
     const change = child(statement, "ChangeInNAV");
-    const capital = change?.attrs.startingValue !== undefined ? change.attrs :
-        change?.children.find(node => !node.attrs.model)?.attrs;
-    const capitalKnown = decimal(capital?.assetTransfers) != null && decimal(capital?.linkingAdjustments) != null;
+    const changeRows = change ? [change, ...change.children].map(node => node.attrs).filter(row => !row.model &&
+        ["startingValue", "assetTransfers", "linkingAdjustments"].some(field => Object.hasOwn(row, field))) : [];
+    const capital = changeRows.length === 1 ? changeRows[0] : null;
+    const capitalIssues = [];
+    if (!change) capitalIssues.push("change_in_nav_absent");
+    else if (!capital) capitalIssues.push("change_in_nav_row_unverified");
+    else {
+        if (decimal(capital.assetTransfers) == null) capitalIssues.push("asset_transfers_missing");
+        if (decimal(capital.linkingAdjustments) == null) capitalIssues.push("linking_adjustments_missing");
+        if ((capital.fromDate && flexDate(capital.fromDate) !== from) || (capital.toDate && flexDate(capital.toDate) !== to)) {
+            capitalIssues.push("change_in_nav_date_mismatch");
+        }
+    }
+    const capitalKnown = capitalIssues.length === 0;
     const evidence = { trades: true, cash: true, valuation: false, capital: capitalKnown,
-        capital_adjustment: capitalKnown && (Number(capital.assetTransfers) !== 0 || Number(capital.linkingAdjustments) !== 0), warnings: {} };
+        capital_issues: capitalIssues, capital_adjustment: [capital?.assetTransfers, capital?.linkingAdjustments]
+            .some(value => decimal(value) != null && Number(value) !== 0), warnings: {} };
     const warn = (section, category) => {
         warnings++;
         const key = `${section}:${category}`;
@@ -303,7 +315,7 @@ export function parseFlexReport(xml, { history = false } = {}) {
             currency: row.currency, balance: decimal(row.endingCash),
             eur_cents: eurCents(row.endingCash, rate(row.currency, base, row.fxRateToBase))
         }));
-        const actual = capital;
+        const actual = capitalIssues.includes("change_in_nav_date_mismatch") ? null : capital;
         if (actual) {
             const fx = base === "EUR" ? "1" : null;
             const opening = eurCents(actual.startingValue, fx);

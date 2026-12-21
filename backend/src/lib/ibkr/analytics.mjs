@@ -1,4 +1,4 @@
-import { evidenceFor } from "./reconciliation.mjs";
+import { evidenceFor, missingRanges } from "./reconciliation.mjs";
 
 const day = 86_400_000;
 const nextDate = date => new Date(Date.parse(date) + day).toISOString().slice(0, 10);
@@ -61,7 +61,17 @@ export function ytdMetrics({ start, closing, opening, coverage, activity, trades
         ...sectionReasons(capitalVerified, "capital_coverage_unverified").filter(code => !netReasons.includes(code)),
         ...(!opening || opening.nav_cents == null ? ["missing_opening_valuation"] : !bridge ? ["unverified_opening_bridge"] : []),
         ...(closing.nav_cents == null ? ["missing_closing_valuation"] : [])];
+    const gapsFor = ranges => end >= start ? missingRanges(ranges, start, end) : [];
+    const capitalGaps = gapsFor(capitalCoverage);
+    const capitalIssues = [...new Set(coverage.filter(range => capitalGaps.some(gap =>
+        range.from_date <= gap.to && range.to_date >= gap.from)).flatMap(range => {
+        const evidence = evidenceFor(range);
+        return evidence?.capital ? [] : evidence?.capital_issues ?? ["change_in_nav_legacy_unknown"];
+    }))];
     return { start, end, complete, ambiguous, capital_risk: capitalRisk, opening_date: opening?.date ?? null,
+        coverage_gaps: { cash_coverage_unverified: gapsFor(cashCoverage), trade_coverage_unverified: gapsFor(tradeCoverage),
+            capital_coverage_unverified: capitalGaps, coverage_gap: gapsFor(coverage) },
+        capital_issues: capitalIssues,
         unavailable_reasons: {
             deposits_cents: depositReasons,
             withdrawals_cents: withdrawalReasons,
@@ -71,7 +81,7 @@ export function ytdMetrics({ start, closing, opening, coverage, activity, trades
             realized_cents: [...tradeReasons, ...(tradeCapitalRisk ? ["capital_adjustments"] : []),
                 ...(total(trades) == null ? ["missing_realized_data"] : [])]
         },
-        deposits_cents: deposits, withdrawals_cents: withdrawals == null ? null : -withdrawals,
+        deposits_cents: deposits, withdrawals_cents: withdrawals == null ? null : 0 - withdrawals,
         net_cents: net, profit_cents: profit, return_pct: weighted > 0 ? profit / weighted * 100 : null,
         realized_cents: tradesComplete && !tradeCapitalRisk ? total(trades) : null,
         realized_by_holding: tradesComplete && !tradeCapitalRisk ? trades.filter(row => row.conid && !row.missing) : [],

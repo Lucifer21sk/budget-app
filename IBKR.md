@@ -494,6 +494,23 @@ Start with the unverified ranges shown in Historical coverage, not an
 automatic full-year reimport. Review each ambiguous transfer against the
 original IBKR statement before changing its classification.
 
+### Checking remaining YTD blockers
+
+Cash, execution and capital evidence are evaluated only through the latest
+valuation, not through the end of the current month. An original ambiguous
+transfer warning stays in the import record for audit; the coverage display
+uses the current unresolved transactions to decide whether it still needs
+attention. Verified overlapping statements can fill gaps left by legacy ones.
+
+If capital coverage is still unavailable, first inspect a short Activity Flex
+report privately in Client Portal. Confirm the account-level **Change in NAV**
+row contains numeric **Asset Transfers** and **Linking Adjustments**, including
+explicit zeros where there was no adjustment. The sync does not assume that
+omitted fields mean zero. Run one targeted import and check the recorded
+capital diagnostics before queuing any additional capital backfill. Legacy
+records did not retain enough information to tell whether a section or a
+specific field was missing.
+
 ## Accounting and data coverage
 
 - D1 retains legacy manual investment records behind read-only APIs. They never

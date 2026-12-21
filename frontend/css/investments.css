@@ -141,6 +141,19 @@
 }
 
 .ibkr-month small { color: var(--text-secondary); }
+.coverage-status::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+    margin-inline-end: 5px;
+}
+.coverage-complete::before { background: var(--accent); }
+.coverage-partial::before { background: var(--orange); }
+.coverage-missing::before { background: var(--danger); }
+.investment-blockers small { display: block; color: var(--text-secondary); }
 
 .investment-facts {
     display: grid;

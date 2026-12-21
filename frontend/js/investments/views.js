@@ -28,7 +28,7 @@ export function cards(portfolio) {
         return `<button type="button" class="savings-summary-card investment-metric" data-action="performance">
             <div class="summary-card-icon ${iconColor}" aria-hidden="true"><i data-lucide="${icon}"></i></div>
             <span class="investment-metric-label">${title}</span>
-            <strong class="investment-metric-value ${metricTone(value)}">${metricText(value, format)}</strong>
+            <strong class="investment-metric-value ${field === "portfolio_cents" ? "" : metricTone(value)}">${metricText(value, format)}</strong>
             ${field === "portfolio_cents" ? `<small>As of ${dateLabel(portfolio.valuation_date)}</small>` : ""}
             ${field === "return_pct" && value != null ? "<small>Modified Dietz estimate</small>" : ""}
             ${field === "deposits_cents" ? `<small class="investment-metric-row"><span>Withdrawals</span><strong>${metricText(ytd.withdrawals_cents)}</strong></small>
@@ -54,19 +54,43 @@ const reasonText = {
     missing_realized_data: "Some executions lack reported realized P&L or its EUR conversion."
 };
 
+export const capitalIssueText = {
+    change_in_nav_absent: "Change in NAV section absent",
+    change_in_nav_row_unverified: "No single account-level Change in NAV row could be identified",
+    asset_transfers_missing: "Asset Transfers missing or not numeric",
+    linking_adjustments_missing: "Linking Adjustments missing or not numeric",
+    change_in_nav_date_mismatch: "Change in NAV dates do not match the statement",
+    change_in_nav_legacy_unknown: "Older imports did not record which Change in NAV fields were present"
+};
+
 function metricDiagnostics(portfolio) {
     const ytd = portfolio.ytd ?? {};
-    const entries = [
+    const groups = new Map();
+    const add = (code, label) => {
+        if (!groups.has(code)) groups.set(code, []);
+        groups.get(code).push(label);
+    };
+    for (const [label, key] of [
         ["Deposits YTD", "deposits_cents"], ["Withdrawals YTD", "withdrawals_cents"],
         ["Net invested YTD", "net_cents"], ["Return YTD", "return_pct"],
         ["Profit / loss YTD", "profit_cents"], ["Realized P&L YTD", "realized_cents"]
-    ].filter(([, key]) => ytd[key] == null).map(([label, key]) => {
-        const reasons = (ytd.unavailable_reasons?.[key] ?? []).map(code => reasonText[code]).filter(Boolean);
-        return [label, reasons.length ? reasons.join(" ") : "The imported data does not support this metric."];
-    });
-    if (portfolio.portfolio_cents == null) entries.push(["Portfolio value", "The closing valuation is unavailable in EUR."]);
-    if (portfolio.unrealized_cents == null) entries.push(["Unrealized P&L", "Open-position P&L or its EUR conversion is missing."]);
-    return entries.length ? `<h3>Why values are unavailable</h3>${facts(entries)}` : "";
+    ].filter(([, key]) => ytd[key] == null)) {
+        const codes = (ytd.unavailable_reasons?.[key] ?? []).filter(code => Object.hasOwn(reasonText, code));
+        for (const code of codes.length ? codes : ["unknown"]) add(code, label);
+    }
+    if (portfolio.portfolio_cents == null) add("missing_closing_valuation", "Portfolio value");
+    if (portfolio.unrealized_cents == null) add("missing_unrealized", "Unrealized P&L");
+    if (!groups.size) return "";
+    return `<h3>Why values are unavailable</h3><ul class="investment-blockers">${[...groups].map(([code, labels]) => {
+        const ranges = ytd.coverage_gaps?.[code] ?? [];
+        const fields = code === "capital_coverage_unverified" ?
+            (ytd.capital_issues ?? []).map(issue => capitalIssueText[issue]).filter(Boolean) : [];
+        const reason = reasonText[code] ?? (code === "missing_unrealized" ? "Open-position P&L or its EUR conversion is missing." :
+            "The imported data does not support this metric.");
+        return `<li><strong>${labels.join(", ")}</strong><p>${reason}</p>
+            ${ranges.length ? `<small>${ranges.map(range => `${dateLabel(range.from)} &ndash; ${dateLabel(range.to)}`).join("; ")}</small>` : ""}
+            ${fields.length ? `<small>${fields.join("; ")}</small>` : ""}</li>`;
+    }).join("")}</ul>`;
 }
 
 function sumActivity(records, type) {

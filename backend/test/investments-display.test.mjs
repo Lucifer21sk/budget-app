@@ -42,3 +42,16 @@ test("unavailable card values preserve semantic icon colors and have a diagnosti
     assert.match(markup, /investment-negative/);
     assert.match(profitBreakdown(portfolio, []), /Unclassified transfers have not been verified/);
 });
+
+test("performance groups a shared blocker once and leaves portfolio balance neutral", () => {
+    const portfolio = { valuation_date: "2026-12-18", portfolio_cents: 50000, unrealized_cents: -100,
+        ytd: { unavailable_reasons: {
+            deposits_cents: ["cash_coverage_unverified"], withdrawals_cents: ["cash_coverage_unverified"],
+            net_cents: ["cash_coverage_unverified"], realized_cents: ["trade_coverage_unverified"]
+        }, coverage_gaps: { cash_coverage_unverified: [{ from: "2026-12-01", to: "2026-12-18" }] } } };
+    const detail = profitBreakdown(portfolio, []);
+    assert.equal(detail.split("Complete Cash Transactions coverage is not verified.").length - 1, 1);
+    assert.match(detail, /Deposits YTD, Withdrawals YTD, Net invested YTD/);
+    assert.match(detail, /1 Dec 2026.*18 Dec 2026/);
+    assert.doesNotMatch(cards(portfolio).split("</button>")[0], /investment-positive/);
+});

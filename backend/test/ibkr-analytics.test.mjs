@@ -52,3 +52,24 @@ test("reason codes distinguish coverage warnings from gaps and cash ambiguity fr
     assert.deepEqual(calculate({ coverage: [], opening: null }).unavailable_reasons.return_pct,
         ["coverage_gap", "cash_coverage_unverified", "capital_coverage_unverified", "missing_opening_valuation"]);
 });
+
+test("overlapping evidence can verify YTD only through the latest valuation despite resolved historical warnings", () => {
+    const result = calculate({
+        coverage: [
+            { from_date: start, to_date: "2026-02-28", warnings: 3 },
+            { from_date: start, to_date: "2026-01-31", warnings: 1,
+                evidence: { cash: true, trades: true, capital: false, warnings: { "cash:ambiguous_transfer": 1 } } },
+            { from_date: "2026-01-30", to_date: "2026-02-28", warnings: 0,
+                evidence: { cash: true, trades: true, capital: false, capital_issues: ["linking_adjustments_missing"] } }
+        ],
+        closing: { ...closing, date: "2026-02-18" },
+        activity: [...activity, { date: "2026-02-19", type: "transfer_unclassified", cents: 100 }]
+    });
+    assert.equal(result.deposits_cents, 20_000);
+    assert.equal(result.withdrawals_cents, 0);
+    assert.equal(result.realized_cents, 500);
+    assert.equal(result.profit_cents, null);
+    assert.deepEqual(result.coverage_gaps.cash_coverage_unverified, []);
+    assert.deepEqual(result.coverage_gaps.capital_coverage_unverified, [{ from: start, to: "2026-02-18" }]);
+    assert.ok(result.capital_issues.includes("linking_adjustments_missing"));
+});
