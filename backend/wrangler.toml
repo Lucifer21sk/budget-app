@@ -1,6 +1,7 @@
 name = "budget-app-api"
 main = "src/index.js"
 compatibility_date = "2026-12-14"
+compatibility_flags = ["fetch_redirect_error]
 workers_dev = false
 preview_urls = false
 
