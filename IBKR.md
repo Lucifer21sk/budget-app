@@ -75,6 +75,46 @@ observability is disabled in this configuration because Flex requires tokens in
 upstream request URLs. Do not collect credential-bearing outbound URLs with
 external tracing proxies.
 
+### Production connectivity diagnostics
+
+The Worker sends HTTPS GET requests to IBKR's fixed Flex v3
+[SendRequest](https://ibkrcampus.com/docs/web-api/api-reference/send-request)
+and [GetStatement](https://ibkrcampus.com/docs/web-api/api-reference/get-statement)
+endpoints with a User-Agent. It rejects HTTP redirects and does not use a
+download URL returned in XML.
+
+Deploy the reviewed change through the usual main-branch Workers Builds workflow
+or run `npm run deploy:production` from a clean main checkout in the backend
+directory. This change requires no migration or secret rotation. From that
+directory, confirm the active version and start a live tail:
+
+```sh
+npx wrangler deployments status --env production
+npx wrangler tail --env production --search ibkr_flex
+```
+
+In the Cloudflare dashboard, check that the production Worker's Cron Trigger
+is `*/5 * * * *`. Compare the diagnostic `versionId` to the active deployment.
+Persistent observability and outbound tracing stay disabled. Look only at the
+custom `ibkr_flex` messages; do not share raw tail events.
+
+Keep the tail open and run **Test connection** in Investments. The safe log
+fields identify the job, attempt, source (`manual` or `cron`), operation,
+elapsed milliseconds, and HTTP status when available. `http_redirect` is never
+followed; `http_error` reports a non-success status. `ibkr_xml_error` reports
+only a [documented IBKR error code](https://www.ibkrguides.com/complianceportal/complianceportal/version3errorcodes.htm)
+or `unknown`. DNS and TLS are distinguished when recognizable details are
+available; an opaque fetch failure may be `network_failure` or
+`unexpected_runtime_error`. An HTTP success is not proof of a successful
+connection: wait for the test job to reach **Success**.
+
+Cron advances one due queued or waiting job per tick, including connection tests
+without an established connection. Existing active jobs retain their persisted
+state between deploys and resume when due and not leased, within their original
+retry and age limits. Failed jobs do not restart: create a fresh test if the
+previous one exhausted its retries. A successful test intentionally imports
+zero records and creates no connection; use **Connect account** afterward.
+
 ## Accounting and data coverage
 
 - D1 retains legacy manual investment records behind read-only APIs. They never
