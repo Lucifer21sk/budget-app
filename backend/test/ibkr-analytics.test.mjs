@@ -5,7 +5,7 @@ import { covers, ytdMetrics } from "../src/lib/ibkr/analytics.mjs";
 const start = "2026-01-01";
 const closing = { date: "2026-02-28", nav_cents: 130_000 };
 const opening = { date: "2025-12-31", nav_cents: 100_000 };
-const coverage = [{ from_date: start, to_date: closing.date, warnings: 0 }];
+const coverage = [{ from_date: start, to_date: closing.date, warnings: 0, evidence: { cash: true, trades: true, capital: true } }];
 const activity = [
     { date: "2026-01-30", type: "deposit", cents: 20_000 },
     { date: closing.date, type: "withdrawal", cents: -5_000 },
@@ -44,8 +44,11 @@ test("reason codes distinguish coverage warnings from gaps and cash ambiguity fr
         coverage: [{ ...coverage[0], warnings: 1 }],
         activity: [...activity, { date: start, type: "transfer_unclassified", cents: 100 }]
     });
-    assert.deepEqual(result.unavailable_reasons.deposits_cents, ["coverage_warnings", "ambiguous_transfers"]);
-    assert.deepEqual(result.unavailable_reasons.realized_cents, ["coverage_warnings"]);
+    assert.deepEqual(result.unavailable_reasons.deposits_cents, ["ambiguous_transfers"]);
+    assert.deepEqual(result.unavailable_reasons.realized_cents, []);
+    assert.equal(result.realized_cents, 500);
+    assert.equal(calculate({ coverage: [{ ...coverage[0], evidence: { cash: true, trades: false } }] }).realized_cents, null);
+    assert.equal(calculate({ coverage: [{ ...coverage[0], evidence: null }] }).realized_cents, null);
     assert.deepEqual(calculate({ coverage: [], opening: null }).unavailable_reasons.return_pct,
-        ["coverage_gap", "missing_opening_valuation"]);
+        ["coverage_gap", "cash_coverage_unverified", "capital_coverage_unverified", "missing_opening_valuation"]);
 });

@@ -158,6 +158,24 @@ test("isolated production-mode Worker serves assets and permits exactly one priv
         { cookie, Origin: prodOrigin })).status, 503);
     const privateData = await request("/api/finance/dashboard", { headers: { cookie } });
     assert.equal(privateData.status, 200);
+    const owner = await DB.prepare("SELECT id FROM user WHERE email=?").bind(credentials.email).first();
+    const month = new Date().toISOString().slice(0, 7);
+    const date = `${month}-01`;
+    await DB.prepare(`INSERT INTO ibkr_connections(user_id,account_id,query_id,tracking_start)
+        VALUES(?,'FIXTURE1','1',?)`).bind(owner.id, date).run();
+    await DB.prepare(`INSERT INTO ibkr_transactions(user_id,source_id,date,type,eur_cents,observed_to,detail)
+        VALUES(?,'cash:budget',?,'transfer_unclassified',2500,?,?)`).bind(owner.id, date, date,
+        JSON.stringify({ amount: "25", currency: "EUR", name: "Synthetic cash transfer" })).run();
+    const review = await (await request("/api/finance/ibkr/transfer-reviews", { headers: { cookie } })).json();
+    assert.equal(review.unresolved, 1);
+    const payload = JSON.stringify({ classification: "deposit", confirm: true, revision: review.transfers[0].revision });
+    const saved = await request("/api/finance/ibkr/transfer-reviews/cash%3Abudget", { method: "PUT", body: payload,
+        headers: { cookie, Origin: prodOrigin, "content-type": "application/json" } });
+    assert.equal(saved.status, 200);
+    const dashboard = await (await request("/api/finance/dashboard", { headers: { cookie } })).json();
+    const expenses = await (await request(`/api/finance/expenses?month=${month}`, { headers: { cookie } })).json();
+    assert.equal(dashboard.brokerage_transfer_cents, 2500);
+    assert.equal(expenses.brokerage_transfer_cents, 2500);
     assert.match(privateData.headers.get("cache-control"), /no-store/);
     assert.equal((await post("/api/auth/sign-out", {}, { cookie, "Sec-Fetch-Site": "cross-site" })).status, 403);
     assert.equal((await post("/api/auth/sign-out", {}, { cookie, Origin: prodOrigin })).status, 200);

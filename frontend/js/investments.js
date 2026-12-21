@@ -1,4 +1,5 @@
 import { transactionMarkup } from "./investments/transactions.js";
+import { mountReconciliation } from "./investments/reconciliation.js";
 import { lastSyncLabel } from "./investments/sync-time.js";
 import { ibkrRequest } from "./api.js";
 import { dateLabel, escapeHTML as escape } from "./shared/format.js";
@@ -55,6 +56,7 @@ export function renderInvestmentsPage(host) {
     const q = selector => page.querySelector(selector);
     const charts = mountInvestmentCharts(page);
     const dialog = mountExpenseDialog(q("dialog"), load);
+    const reconciliation = mountReconciliation(dialog, { backfill: data => start("/sync", data), back: openSettings });
     let timer;
     let alive = true;
     let state;
@@ -236,9 +238,17 @@ export function renderInvestmentsPage(host) {
                 </div>${settingsActions(github)}` : connectScreen(connection, { github, ready: state.syncReady })}
             <p class="form-error" data-sync-notice role="status"></p>
             <button type="button" class="secondary-button" data-action="check-sync" hidden>Check synchronization</button>
+            <div class="income-actions">
+                <button type="button" class="secondary-button" data-action="coverage">Historical coverage</button>
+                <button type="button" class="secondary-button" data-action="transfer-review">Review transfers</button>
+            </div>
             <p class="form-error" data-settings-error role="alert"></p>
             <div data-ibkr-details></div>`);
         settingsView = view;
+        ibkrRequest("/transfer-reviews").then(result => {
+            if (view.current()) view.body.querySelector('[data-action="transfer-review"]').textContent =
+                `Review transfers (${result.unresolved} awaiting review)`;
+        }).catch(() => {});
         if (connection?.connected) bindSettingsActions(view, dialog, connection, {
             github, save: data => ibkrRequest("/settings", "PATCH", data), replace: data => start("/connection", data),
             disconnect: () => ibkrRequest("/connection", "DELETE"), backfill: data => start("/sync", data)
@@ -309,7 +319,13 @@ export function renderInvestmentsPage(host) {
             else if (action === "retry") { advances = 0; await load(); }
             else if (action === "settings") openSettings();
             else if (action === "transactions") openTransactions();
-            else if (action === "performance") dialog.show("Performance details", profitBreakdown(state.portfolio, history?.activity ?? []));
+            else if (action === "coverage") await reconciliation.coverage();
+            else if (action === "transfer-review") await reconciliation.transfers();
+            else if (action === "performance") dialog.show("Performance details", `${profitBreakdown(state.portfolio, history?.activity ?? [])}
+                <div class="income-actions">
+                    <button class="secondary-button" type="button" data-action="coverage">Check historical coverage</button>
+                    <button class="secondary-button" type="button" data-action="transfer-review">Review transfers</button>
+                </div>`);
             else if (action === "prev" || action === "next") {
                 recordPage = Math.max(1, recordPage + (action === "next" ? 1 : -1));
                 readTransactions();

@@ -126,6 +126,22 @@
     overflow-wrap: anywhere;
 }
 
+.ibkr-month-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+}
+
+.ibkr-month {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+    text-align: left;
+    white-space: normal;
+}
+
+.ibkr-month small { color: var(--text-secondary); }
+
 .investment-facts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));

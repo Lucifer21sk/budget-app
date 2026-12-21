@@ -12,6 +12,7 @@ import { dispatchGithubJob, githubCallback, reconcileGithubJobs, recoverGithubJo
 import { connectScreen } from "../../frontend/js/investments/settings.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { historicalRanges } from "../src/lib/ibkr/history-range.mjs";
+import { coverageMonths, listTransfers, missingRanges, reviewTransfer } from "../src/lib/ibkr/reconciliation.mjs";
 
 const secret = Buffer.alloc(32, 99).toString("base64");
 const token = "123456789012345";
@@ -49,6 +50,7 @@ function database() {
     sql.exec(readFileSync(new URL("../migrations/0003_ibkr.sql", import.meta.url), "utf8"));
     sql.exec(readFileSync(new URL("../migrations/0005_ibkr_github_sync.sql", import.meta.url), "utf8"));
     sql.exec(readFileSync(new URL("../migrations/0006_ibkr_effective_range.sql", import.meta.url), "utf8"));
+    sql.exec(readFileSync(new URL("../migrations/0007_ibkr_reconciliation.sql", import.meta.url), "utf8"));
     function statement(query, args = []) {
         return {
             bind: (...values) => statement(query, values),
@@ -73,6 +75,58 @@ function database() {
         }
     };
 }
+
+test("manual transfer reviews are owner-scoped, survive reimports and cannot survive material corrections", async () => {
+    const db = database();
+    const record = { amount: "20", currency: "EUR", name: "Bank-related transfer", broker_type: "Deposit/Withdrawal" };
+    db.sql.prepare(`INSERT INTO ibkr_connections(user_id,account_id,query_id,tracking_start)
+        VALUES('owner','FIXTURE1','1','2026-03-01'),('other','FIXTURE2','1','2026-03-01')`).run();
+    const insert = db.sql.prepare(`INSERT INTO ibkr_transactions(user_id,source_id,date,type,eur_cents,observed_to,detail)
+        VALUES(?,?,?,'transfer_unclassified',?,'2026-12-01',?)`);
+    insert.run("owner", "cash:1", "2026-02-05", 2000, JSON.stringify(record));
+    insert.run("owner", "cash:2", "2026-03-05", -2000, JSON.stringify({ ...record, amount: "-20" }));
+    insert.run("other", "cash:1", "2026-03-05", 2000, JSON.stringify(record));
+    const row = async (id, user = "owner") => (await listTransfers(db, user, "all", 0)).transfers.find(item => item.source_id === id);
+    const earlier = await row("cash:1");
+    assert.equal(await reviewTransfer(db, "owner", "cash:1", "withdrawal", earlier.revision), "conflict");
+    assert.equal(await reviewTransfer(db, "other", "cash:1", "deposit", earlier.revision), "conflict");
+    assert.equal(await reviewTransfer(db, "owner", "cash:1", "deposit", earlier.revision), "ok");
+    assert.equal((await brokerageBudget(db, "owner", "2026-02")).transfer_cents, 0);
+    const later = await row("cash:2");
+    assert.equal(await reviewTransfer(db, "owner", "cash:2", "withdrawal", later.revision), "ok");
+    assert.equal((await brokerageBudget(db, "owner", "2026-03")).transfer_cents, -2000);
+    db.sql.exec("UPDATE ibkr_transactions SET observed_to='2026-12-10' WHERE source_id='cash:2'");
+    assert.equal((await row("cash:2")).effective_type, "withdrawal");
+    assert.equal((await row("cash:1", "other")).effective_type, "transfer_unclassified");
+    db.sql.exec("UPDATE ibkr_transactions SET date='2026-03-06' WHERE source_id='cash:2'");
+    db.sql.exec("UPDATE ibkr_transactions SET date='2026-03-05' WHERE source_id='cash:2'");
+    assert.equal((await row("cash:2")).review_status, "changed");
+    assert.equal((await brokerageBudget(db, "owner", "2026-03")).transfer_cents, 0);
+    const changed = await row("cash:2");
+    assert.equal(await reviewTransfer(db, "owner", "cash:2", "internal", changed.revision), "ok");
+    db.sql.exec("UPDATE ibkr_transactions SET cancelled=1 WHERE source_id='cash:2'");
+    assert.equal((await row("cash:2")).review_status, "changed");
+    assert.equal(await reviewTransfer(db, "owner", "cash:2", null, (await row("cash:2")).revision), "ok");
+    assert.equal((await row("cash:2")).manual_type, null);
+    assert.equal((await row("cash:2")).type, "transfer_unclassified");
+});
+
+test("coverage unions overlaps, shows legacy sections as unknown and tolerates a valuation holiday", () => {
+    const ranges = [
+        { from_date: "2026-01-01", to_date: "2026-01-16", warnings: 1, evidence: { cash: true, trades: true, valuation: true, warnings: { "cash:ambiguous_transfer": 1 } } },
+        { from_date: "2026-01-15", to_date: "2026-01-31", warnings: 0, evidence: { cash: true, trades: true, valuation: true } },
+        { from_date: "2026-02-03", to_date: "2026-02-15", warnings: 0, evidence: null }
+    ];
+    assert.deepEqual(missingRanges(ranges, "2026-01-01", "2026-01-31"), []);
+    const months = coverageMonths(2026, "2026-02-20", ranges,
+        ["2026-01-02", "2026-01-09", "2026-01-16", "2026-01-20", "2026-01-26", "2026-01-30"]);
+    assert.equal(months[0].valuation, "Complete");
+    assert.equal(months[0].cash, "Contains warnings");
+    assert.equal(months[0].trades, "Complete");
+    assert.deepEqual(months[1].gaps, [{ from: "2026-02-01", to: "2026-02-02" }, { from: "2026-02-16", to: "2026-02-20" }]);
+    assert.equal(months[1].trades, "Partial");
+    assert.equal(months[2].statement, "Future");
+});
 
 test("GitHub report callbacks authenticate, bind jobs to the owner, and import atomically", async () => {
     const db = database();

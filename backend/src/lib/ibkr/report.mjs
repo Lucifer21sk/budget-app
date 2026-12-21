@@ -139,12 +139,15 @@ function transaction(node, base) {
     const date = flexDate(select(row, "tradeDate", "dateTime") || row.date || (external ? null : row.reportDate));
     const code = currency(row.currency);
     const amount = decimal(trade ? row.proceeds ?? row.tradeMoney : row.amount ?? row.positionAmount);
-    if (!id || !date || (!cancelled && (!code || amount === null))) return false;
+    if (!id) return "missing_identifier";
+    if (!date) return "missing_date";
+    if (!cancelled && (!code || amount === null)) return "missing_amount_or_currency";
     const fx = rate(code, base, row.fxRateToBase);
     const commissionCurrency = currency(row.ibCommissionCurrency) ?? code;
     return {
         source_id: `${prefix}:${id}`, date, type: category, cancelled: +cancelled, amended,
         conid: identifier(row.conid) && row.conid !== "0" ? row.conid : null,
+        broker_type: trade ? null : text(row.type),
         currency: code, amount, eur_cents: eurCents(amount, fx), fx_rate: fx,
         symbol: text(row.symbol), name: text(row.description), quantity: decimal(row.quantity),
         price: decimal(row.tradePrice), commission: decimal(row.ibCommission),
@@ -203,12 +206,50 @@ export function parseFlexReport(xml, { history = false } = {}) {
     }
     const transactions = new Map();
     let warnings = 0;
+    const change = child(statement, "ChangeInNAV");
+    const capital = change?.attrs.startingValue !== undefined ? change.attrs :
+        change?.children.find(node => !node.attrs.model)?.attrs;
+    const capitalKnown = decimal(capital?.assetTransfers) != null && decimal(capital?.linkingAdjustments) != null;
+    const evidence = { trades: true, cash: true, valuation: false, capital: capitalKnown,
+        capital_adjustment: capitalKnown && (Number(capital.assetTransfers) !== 0 || Number(capital.linkingAdjustments) !== 0), warnings: {} };
+    const warn = (section, category) => {
+        warnings++;
+        const key = `${section}:${category}`;
+        evidence.warnings[key] = (evidence.warnings[key] ?? 0) + 1;
+    };
     for (const section of sectionNames) {
-        for (const node of rows(statement, section)) {
+        const group = section === "Trades" ? "trade" : section === "CashTransactions" ? "cash" : "other";
+        const sectionRows = rows(statement, section);
+        if (group === "trade" && sectionRows.length && !sectionRows.some(node => node.name === "Trade" &&
+            (!node.attrs.levelOfDetail || ["EXECUTION", "TRADE"].includes(node.attrs.levelOfDetail.toUpperCase())))) {
+            warn("trade", "unsupported_rows");
+            evidence.trades = false;
+        }
+        for (const node of sectionRows) {
+            if ((group === "trade" && node.name !== "Trade") || (group === "cash" && node.name !== "CashTransaction")) {
+                if (group === "trade" && ["Order", "Lot"].includes(node.name)) continue;
+                warn(group, "unsupported_rows");
+                if (group === "trade") evidence.trades = false;
+                else evidence.cash = false;
+                continue;
+            }
             const item = transaction(node, base);
-            if (item === false) { warnings++; continue; }
+            if (typeof item === "string") {
+                warn(group, item);
+                if (group === "trade") evidence.trades = false;
+                if (group === "cash") evidence.cash = false;
+                continue;
+            }
             if (!item) continue;
-            if (item.type === "transfer_unclassified") warnings++;
+            if (!item.cancelled && ((group === "cash" && !item.broker_type) ||
+                (group === "trade" && (!node.attrs.assetCategory || !["BUY", "SELL"].includes(node.attrs.buySell))))) {
+                warn(group, "missing_type");
+                if (group === "trade") evidence.trades = false;
+                else evidence.cash = false;
+            }
+            if (item.type === "transfer_unclassified") warn("cash", "ambiguous_transfer");
+            if (group === "trade" && item.type !== "conversion" && !item.cancelled &&
+                item.open_close !== "O" && item.realized == null) warn("trade", "missing_realized");
             const previous = transactions.get(item.source_id);
             const priority = entry => entry.amended ? 2 : entry.cancelled ? 1 : 0;
             if (!previous || priority(item) >= priority(previous)) transactions.set(item.source_id, item);
@@ -262,9 +303,7 @@ export function parseFlexReport(xml, { history = false } = {}) {
             currency: row.currency, balance: decimal(row.endingCash),
             eur_cents: eurCents(row.endingCash, rate(row.currency, base, row.fxRateToBase))
         }));
-        const navChange = child(statement, "ChangeInNAV");
-        const actual = navChange?.attrs.startingValue !== undefined ? navChange.attrs
-            : navChange?.children.find(node => !node.attrs.model)?.attrs;
+        const actual = capital;
         if (actual) {
             const fx = base === "EUR" ? "1" : null;
             const opening = eurCents(actual.startingValue, fx);
@@ -285,5 +324,6 @@ export function parseFlexReport(xml, { history = false } = {}) {
             };
         }
     }
-    return { account, base, from, to, warnings, transactions: [...transactions.values()], snapshots: [...snapshots.values()] };
+    evidence.valuation = [...snapshots.values()].some(snapshot => snapshot.nav != null);
+    return { account, base, from, to, warnings, evidence, transactions: [...transactions.values()], snapshots: [...snapshots.values()] };
 }

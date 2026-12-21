@@ -6,6 +6,7 @@ import { advanceJob, enqueue, nextSync } from "../lib/ibkr/sync.mjs";
 import { portfolioHistory, portfolioOverview } from "../lib/ibkr/portfolio.mjs";
 import { dispatchGithubJob, githubOwner, githubReady, githubSelected } from "../lib/ibkr/github.mjs";
 import { historicalRanges } from "../lib/ibkr/history-range.mjs";
+import { historicalCoverage, listTransfers, reviewTransfer } from "../lib/ibkr/reconciliation.mjs";
 
 const ibkr = new Hono();
 ibkr.use("*", requireAuth);
@@ -19,6 +20,35 @@ const jobFields = `id,kind,status,due,started_at,completed_at,report_date,import
 const active = "status IN ('queued','waiting')";
 const types = ["deposit","withdrawal","buy","sell","dividend","tax","commission","fee","conversion",
     "reinvestment","corporate","other","internal","transfer_unclassified"];
+
+ibkr.get("/coverage", async c => {
+    const year = c.req.query("year");
+    if (year && !/^20\d{2}$/.test(year)) return c.json({ error: "Invalid year." }, 400);
+    const result = await historicalCoverage(c.env.DB, c.get("user").id, Number(year));
+    return result ? c.json(result) : c.json({ error: "Invalid year." }, 400);
+});
+
+ibkr.get("/transfer-reviews", async c => {
+    const filter = c.req.query("filter") ?? "unresolved";
+    const page = Number(c.req.query("page") ?? 0);
+    if (!["unresolved", "reviewed", "all"].includes(filter) || !Number.isInteger(page) || page < 0 || page > 10000) {
+        return c.json({ error: "Invalid transfer filter." }, 400);
+    }
+    return c.json(await listTransfers(c.env.DB, c.get("user").id, filter, page));
+});
+
+ibkr.put("/transfer-reviews/:id", async c => {
+    const body = await readBody(c);
+    const id = c.req.param("id");
+    if (!body || body.confirm !== true || !/^cash:[\w.:-]{1,80}$/.test(id)) {
+        return c.json({ error: "Confirm the transfer classification before saving." }, 400);
+    }
+    const result = await reviewTransfer(c.env.DB, c.get("user").id, id, body.classification, body.revision);
+    if (result === "ok") return c.json({ saved: true });
+    return c.json({ error: result === "invalid" ? "Invalid classification." :
+        "The transfer or budget settings changed, or the choice does not match the amount direction. Reload and review it again." },
+    result === "invalid" ? 400 : 409);
+});
 
 function settings(body, github = false) {
     const query = github ? "" : body.queryId;
@@ -90,7 +120,7 @@ ibkr.get("/transactions", async c => {
     const predicates = ["user_id=?", "cancelled=0"];
     const args = [c.get("user").id];
     if (included.length) {
-        predicates.push(`type IN (${included.map(() => "?").join(",")})`);
+        predicates.push(`effective_type IN (${included.map(() => "?").join(",")})`);
         args.push(...included);
     }
     for (const [value, clause] of [[query.conid, "conid=?"], [query.from, "date>=?"], [query.to, "date<=?"]]) {
@@ -98,10 +128,10 @@ ibkr.get("/transactions", async c => {
     }
     const limit = 50;
     const { results } = await c.env.DB.prepare(`
-        SELECT detail FROM ibkr_transactions WHERE ${predicates.join(" AND ")}
+        SELECT detail,effective_type FROM ibkr_effective_transactions WHERE ${predicates.join(" AND ")}
         ORDER BY date DESC,source_id DESC LIMIT ? OFFSET ?
     `).bind(...args, limit + 1, (page - 1) * limit).all();
-    return c.json({ transactions: results.slice(0, limit).map(row => JSON.parse(row.detail)), more: results.length > limit });
+    return c.json({ transactions: results.slice(0, limit).map(row => ({ ...JSON.parse(row.detail), type: row.effective_type })), more: results.length > limit });
 });
 
 ibkr.get("/holdings/:conid", async c => {

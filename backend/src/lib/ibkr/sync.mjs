@@ -75,11 +75,11 @@ export async function saveImport(db, job, report, fxRows, config, previous) {
             WHERE ibkr_snapshots.detail<>json_patch(ibkr_snapshots.detail,excluded.detail)
         `).bind(job.user_id, snapshots, ...args),
         db.prepare(`
-            INSERT INTO ibkr_coverage(user_id,from_date,to_date,warnings)
-            SELECT ?,?,?,? WHERE EXISTS (${guard})
-            ON CONFLICT(user_id,from_date,to_date) DO UPDATE SET warnings=excluded.warnings
+            INSERT INTO ibkr_coverage(user_id,from_date,to_date,warnings,evidence)
+            SELECT ?,?,?,?,? WHERE EXISTS (${guard})
+            ON CONFLICT(user_id,from_date,to_date) DO UPDATE SET warnings=excluded.warnings,evidence=excluded.evidence
         `)
-            .bind(job.user_id, report.from, report.to, report.warnings, ...args),
+            .bind(job.user_id, report.from, report.to, report.warnings, JSON.stringify(report.evidence ?? null), ...args),
         db.prepare(`
             INSERT INTO ibkr_fx(currency,requested_date,rate_date,rate)
             SELECT json_extract(value,'$.currency'),json_extract(value,'$.requested_date'),
@@ -116,17 +116,11 @@ export async function saveImport(db, job, report, fxRows, config, previous) {
             UPDATE ibkr_connections SET last_success=? WHERE user_id=? AND EXISTS (${guard})
         `).bind(now, job.user_id, ...args));
     }
-    if (job.provider === "github" && job.kind === "history" && job.requested_from) {
-        statements.push(db.prepare(`
-            UPDATE ibkr_jobs SET imported_from=?,imported_to=?
-            WHERE id=? AND user_id=? AND lease_id=? AND ${active}
-        `).bind(report.from, report.to, ...args));
-    }
     statements.push(db.prepare(`
         UPDATE ibkr_jobs SET status='success',completed_at=?,report_date=?,lease_id=NULL,reference_code=NULL,
-            token_cipher=NULL,settings=NULL,error=NULL,phase=NULL
+            token_cipher=NULL,settings=NULL,error=NULL,phase=NULL,imported_from=?,imported_to=?
         WHERE id=? AND user_id=? AND lease_id=? AND ${active}
-    `).bind(now, latest ?? report.to, ...args));
+    `).bind(now, latest ?? report.to, report.from, report.to, ...args));
     if (activate && job.provider !== "github" && !previous && (config.history_query_id ||
         Date.parse(report.to) - Date.parse(report.from) < 364 * 86_400_000)) {
         const override = config.history_query_id ? null : JSON.stringify({

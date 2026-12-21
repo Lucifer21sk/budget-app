@@ -78,12 +78,26 @@ export async function fillHistoricalRates(db, report, request = fetch) {
         convert(item, item.date, item.amount);
         if (item.realized != null && item.realized_cents == null) {
             item.realized_cents = eurCents(item.realized, rates.get(`${item.currency}/${item.date}`)?.rate);
+            if (item.realized_cents == null && item.open_close !== "O") {
+                report.warnings++;
+                if (report.evidence) {
+                    const warnings = report.evidence.warnings;
+                    warnings["trade:missing_realized_fx"] = (warnings["trade:missing_realized_fx"] ?? 0) + 1;
+                }
+            }
         }
         if (item.commission !== null && item.commission_eur_cents === null) {
             const lookup = rates.get(`${item.commission_currency}/${item.date}`);
             item.commission_eur_cents = eurCents(item.commission, lookup?.rate);
         }
-        if (item.eur_cents === null) report.warnings++;
+        if (item.eur_cents === null) {
+            report.warnings++;
+            if (report.evidence) {
+                const key = item.source_id.startsWith("trade:") ? "trade:missing_fx" :
+                    item.source_id.startsWith("cash:") ? "cash:missing_fx" : "other:missing_fx";
+                report.evidence.warnings[key] = (report.evidence.warnings[key] ?? 0) + 1;
+            }
+        }
     }
     for (const snapshot of report.snapshots) {
         if (snapshot.nav_cents === null) {
@@ -91,7 +105,11 @@ export async function fillHistoricalRates(db, report, request = fetch) {
             snapshot.nav_cents = eurCents(snapshot.nav, lookup?.rate);
             if (lookup) snapshot.nav_fx_date = lookup.rate_date;
         }
-        if (snapshot.nav_cents === null) report.warnings++;
+        if (snapshot.nav_cents === null) {
+            report.warnings++;
+            if (report.evidence) report.evidence.warnings["valuation:missing_fx"] =
+                (report.evidence.warnings["valuation:missing_fx"] ?? 0) + 1;
+        }
         if (snapshot.cash_report_total != null && snapshot.cash_report_cents === null) {
             snapshot.cash_report_cents = eurCents(snapshot.cash_report_total, rates.get(`${snapshot.base}/${snapshot.date}`)?.rate);
         }

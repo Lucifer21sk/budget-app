@@ -7,11 +7,11 @@ function sumComplete(rows, field) {
 
 export async function brokerageBudget(db, userId, month) {
     const row = await db.prepare(`
-        SELECT COALESCE(SUM(CASE WHEN t.type<>'transfer_unclassified' THEN t.eur_cents END),0) AS transfer_cents,
-            COUNT(CASE WHEN t.type<>'transfer_unclassified' AND t.eur_cents IS NULL THEN 1 END) AS unconverted,
-            COUNT(CASE WHEN t.type='transfer_unclassified' THEN 1 END) AS unclassified
-        FROM ibkr_transactions t JOIN ibkr_connections c ON c.user_id=t.user_id
-        WHERE t.user_id=? AND t.type IN ('deposit','withdrawal','transfer_unclassified') AND t.cancelled=0
+            SELECT COALESCE(SUM(CASE WHEN t.effective_type<>'transfer_unclassified' THEN t.eur_cents END),0) AS transfer_cents,
+            COUNT(CASE WHEN t.effective_type<>'transfer_unclassified' AND t.eur_cents IS NULL THEN 1 END) AS unconverted,
+            COUNT(CASE WHEN t.effective_type='transfer_unclassified' THEN 1 END) AS unclassified
+        FROM ibkr_effective_transactions t JOIN ibkr_connections c ON c.user_id=t.user_id
+        WHERE t.user_id=? AND t.effective_type IN ('deposit','withdrawal','transfer_unclassified') AND t.cancelled=0
             AND t.date BETWEEN ? AND ? AND t.date>=c.tracking_start
     `).bind(userId, `${month}-01`, `${month}-31`).first();
     return row;
@@ -23,10 +23,10 @@ export async function portfolioOverview(db, userId) {
             SELECT date,nav_cents,detail FROM ibkr_snapshots WHERE user_id=? ORDER BY date DESC LIMIT 1
         `).bind(userId),
         db.prepare(`
-            SELECT type,SUM(eur_cents) AS cents,COUNT(*)-COUNT(eur_cents) AS missing
-            FROM ibkr_transactions WHERE user_id=? AND cancelled=0 AND type IN ('deposit','withdrawal')
+            SELECT effective_type AS type,SUM(eur_cents) AS cents,COUNT(*)-COUNT(eur_cents) AS missing
+            FROM ibkr_effective_transactions WHERE user_id=? AND cancelled=0 AND effective_type IN ('deposit','withdrawal')
                 AND date<=(SELECT max(date) FROM ibkr_snapshots WHERE user_id=?)
-            GROUP BY type
+            GROUP BY effective_type
         `).bind(userId, userId)
     ]);
     const row = valuation.results[0];
@@ -57,8 +57,8 @@ export async function portfolioHistory(db, userId) {
     const [points, flows, metrics, instruments] = await db.batch([
         db.prepare("SELECT date,nav_cents FROM ibkr_snapshots WHERE user_id=? ORDER BY date").bind(userId),
         db.prepare(`
-            SELECT date, SUM(eur_cents) AS cents, COUNT(*)-COUNT(eur_cents) AS missing FROM ibkr_transactions
-            WHERE user_id=? AND type IN ('deposit','withdrawal') AND cancelled=0 GROUP BY date ORDER BY date
+            SELECT date, SUM(eur_cents) AS cents, COUNT(*)-COUNT(eur_cents) AS missing FROM ibkr_effective_transactions
+            WHERE user_id=? AND effective_type IN ('deposit','withdrawal') AND cancelled=0 GROUP BY date ORDER BY date
         `).bind(userId),
         db.prepare(`
             SELECT substr(date,1,7) AS month,type,SUM(eur_cents) AS cents,COUNT(*)-COUNT(eur_cents) AS missing

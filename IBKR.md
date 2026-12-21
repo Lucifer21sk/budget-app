@@ -446,6 +446,54 @@ Reimport also populates the newly retained execution fields. Transfers still
 ambiguous after reimport should remain excluded from both contribution totals
 and personal budget adjustments until verified against the source.
 
+## Historical coverage and manual transfer reviews
+
+The IBKR settings modal shows imported statements, observed valuations, and
+trade and cash evidence separately. Expand a month to inspect actual report
+dates, warning categories, missing or unverified dates, and related jobs.
+Reimport the affected range with the existing historical query; weekend
+expansion and duplicate protection still apply. Legacy imports retain their
+original warning counts and dates, but did not store their warning categories
+or section-level evidence. A zero legacy warning count does not prove that
+the configured trade and cash sections were complete.
+
+New imports distinguish omitted records (missing identity, date or amount,
+or unsupported rows) from imported records with missing conversion, missing
+realized P&L, or unresolved cash classification. Trade coverage plus reliable
+execution P&L is required for realized P&L; a cash classification warning by
+itself does not block it. Contributions and dividends require verified cash
+coverage and the relevant converted amounts. Only contributions, total P&L,
+and return depend on resolving the relevant ambiguous transfers. Total P&L
+and return also require closing and opening valuations and verified capital
+adjustments; reimport with **Change in NAV**, **Asset Transfers** and **Linking
+Adjustments** to capture that evidence. Unrealized P&L uses the latest
+complete holdings snapshot and its conversions.
+
+Review Transfers exposes the original imported fields and the current
+classification. An explicit confirmation shows the change to available money
+and the affected month if the transaction is on or after the budget tracking
+start date. A missing EUR conversion remains missing. A decision is tied to
+one source record; changes to its financial identity or cancellation
+invalidate it permanently until reviewed again, even if a later report
+reverts the change. Removing a decision restores the source classification.
+“Leave unclassified” records a review but does not make the transfer usable
+as an external flow.
+
+Before deploying the Worker, ensure no historical import is running and
+review and apply the additive migration from the backend directory:
+
+```sh
+npx wrangler d1 migrations list budget-app-production --env production --remote
+npx wrangler d1 migrations apply budget-app-production --env production --remote
+```
+
+Migration `0007_ibkr_reconciliation.sql` adds evidence storage, a review
+table, an effective-transaction view and an invalidation trigger. It does
+not classify any existing transfers or rewrite imported transactions.
+Start with the unverified ranges shown in Historical coverage, not an
+automatic full-year reimport. Review each ambiguous transfer against the
+original IBKR statement before changing its classification.
+
 ## Accounting and data coverage
 
 - D1 retains legacy manual investment records behind read-only APIs. They never
