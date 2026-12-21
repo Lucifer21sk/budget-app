@@ -293,6 +293,42 @@ application usage. No paid services are required or enabled.
   failures. Rotating the GitHub dispatch token does not affect incoming
   callback authentication.
 
+### Report rejected with HTTP 422
+
+The Investments job shows a fixed code and an instruction, and the Worker
+logs `ibkr_report_rejected` with the code and category only. A 422 is a
+definitive rejection: the runner does not re-upload the report or file a
+second failure callback. No raw fields or report contents are recorded.
+
+In IBKR Client Portal, edit **Performance & Reports → Flex Queries → Activity
+Flex Query**. Select **XML**, one account, the **actual Account ID** (not
+Account Alias in place of Account ID), and no model subdivisions. Use
+`yyyyMMdd` or `yyyy-MM-dd` for Date Format and a semicolon (or space) for the
+Date/Time Separator. Keep the report period small; the statement needs
+an available valuation on its end date (try **Last Business Day** to
+diagnose a period that ends on a non-valuation date; use backfill to cover
+any missed activity).
+
+| Section in Client Portal | Fields and levels to include |
+| --- | --- |
+| Account Information | Account ID and **Currency** (account base currency). |
+| Net Asset Value (NAV) in Base | **Report Date** and **Total** at account level, not NAV Change, percent change, or a model subtotal. |
+| Open Positions | **Summary**. Include Report Date, Conid, Currency, Quantity, Level of Detail, Position Value, Close Price, Cost Price, Cost Basis, FX Rate to Base, and Unrealized P/L for holdings and analytics. |
+| Cash Report | **Currency**, **Ending Cash**, and **Report Date**. Include the aggregate and per-currency totals; segment-only rows or **Ending Settled Cash** are not substitutes. |
+| Trades | **Executions**; include Trade ID, Transaction ID, Original Trade ID (corrections), Trade Date or Date/Time, Currency, Buy/Sell, Proceeds or Trade Money, Conid, FX Rate to Base, and commission fields. Avoid using Orders or Closed Lots as execution rows. |
+| Cash Transactions | All needed transaction types, with Transaction ID, Date/Time, Currency, Amount, Type, Description, and FX Rate to Base. Use detailed transactions, not summary rows. |
+
+`*_MISSING` identifies an omitted section or required value; `*_FIELDS`
+identifies an absent or invalid attribute. `*_SCHEMA` identifies an
+unexpected report structure or row level. `VALUATION_DATE_MISMATCH` means
+the closing NAV or a supplied cash/positions Report Date disagrees with
+the statement end date. `XML_LIMIT` is separate from malformed XML and
+can occur below the upload byte limit. Do not edit the report dates or fabricate a missing
+valuation. Transactions-only history still does not require valuation
+sections. If the template already matches this checklist, use the code on
+the job to narrow the issue before changing any settings. Altering fields on
+the same saved query does not require rotating the token or changing its ID.
+
 ## Accounting and data coverage
 
 - D1 retains legacy manual investment records behind read-only APIs. They never

@@ -1,5 +1,5 @@
 import { fillHistoricalRates } from "./fx.mjs";
-import { parseFlexReport } from "./report.mjs";
+import { FlexReportError, flexReportDiagnostic, parseFlexReport } from "./report.mjs";
 import { nextSync, saveImport } from "./sync.mjs";
 
 const active = "status IN ('queued','waiting')";
@@ -218,10 +218,16 @@ export async function githubCallback(env, request, action, fxRequest = fetch) {
     }
 
     let report;
-    try { report = parseFlexReport(new TextDecoder("utf-8", { fatal: true }).decode(bytes), { history: job.kind === "history" }); }
-    catch {
-        await failJob(db, job, "The report XML is invalid or missing required Flex sections.", "importing");
-        return new Response(null, { status: 422 });
+    try {
+        let xml;
+        try { xml = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+        catch { throw new FlexReportError("XML_INVALID"); }
+        report = parseFlexReport(xml, { history: job.kind === "history" });
+    } catch (error) {
+        const { code, category, message } = flexReportDiagnostic(error);
+        console.warn("ibkr_report_rejected", { code, category });
+        await failJob(db, job, `[${code}] ${message}`, "importing");
+        return Response.json({ code, category }, { status: 422 });
     }
     const previous = await db.prepare("SELECT * FROM ibkr_connections WHERE user_id=?").bind(job.user_id).first();
     if (report.account !== env.IBKR_SYNC_ACCOUNT_ID || (previous && previous.account_id !== report.account) ||

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic Activity Flex report; no data from a real account. -->
+<FlexQueryResponse queryName="Fixture Activity" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="FIXTURE1" fromDate="20261127" toDate="20261130" period="Last Business Day" whenGenerated="20261201;070000">
+      <AccountInformation accountId="FIXTURE1" currency="EUR" model=""/>
+      <EquitySummaryInBase>
+        <EquitySummaryByReportDateInBase accountId="FIXTURE1" model="" reportDate="20261127" total="990.00"/>
+        <EquitySummaryByReportDateInBase accountId="FIXTURE1" model="" reportDate="20261130" total="1100.25"/>
+      </EquitySummaryInBase>
+      <OpenPositions>
+        <OpenPosition accountId="FIXTURE1" model="" reportDate="20261130" conid="121" currency="EUR" fxRateToBase="1" assetCategory="STK" symbol="FIX" description="Synthetic &amp; Fund" position="2.5" markPrice="40.10" positionValue="100.25" costBasisPrice="40" costBasisMoney="100" fifoPnlUnrealized="0.25" levelOfDetail="SUMMARY"/>
+      </OpenPositions>
+      <CashReport>
+        <CashReportCurrency accountId="FIXTURE1" model="" reportDate="20261130" currency="BASE_SUMMARY" segment="Total" endingCash="1000.00"/>
+        <CashReportCurrency accountId="FIXTURE1" model="" reportDate="20261130" currency="EUR" segment="Total" endingCash="1000.00"/>
+        <CashReportCurrency accountId="FIXTURE1" model="" reportDate="20261130" currency="EUR" segment="Securities" endingCash="1000.00"/>
+        <CashReportCurrency accountId="FIXTURE1" model="" reportDate="20261130" currency="EUR" segment="Commodities" endingCash="0"/>
+      </CashReport>
+      <Trades>
+        <Trade accountId="FIXTURE1" tradeID="55" transactionID="500" levelOfDetail="EXECUTION" tradeDate="20261130" dateTime="20261130;110000" currency="EUR" conid="121" assetCategory="STK" buySell="BUY" quantity="2.5" tradePrice="40" proceeds="-100" ibCommission="-1" ibCommissionCurrency="EUR"/>
+      </Trades>
+      <CashTransactions>
+        <CashTransaction accountId="FIXTURE1" transactionID="600" dateTime="20261130;090000" currency="EUR" type="Deposits/Withdrawals" description="Electronic Fund Transfer" amount="100"/>
+      </CashTransactions>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>

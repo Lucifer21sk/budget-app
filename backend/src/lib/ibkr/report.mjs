@@ -1,11 +1,58 @@
 import { validDate } from "../recurrence.mjs";
-import { child, parseXml } from "./xml.mjs";
+import { child, FlexXmlLimitError, parseXml } from "./xml.mjs";
 
 export class FlexError extends Error {
     constructor(message, retry = false) {
         super(message);
         this.retry = retry;
     }
+}
+
+const reportErrors = Object.freeze({
+    XML_INVALID: ["invalid_xml", "The report is not supported UTF-8 Flex XML."],
+    XML_LIMIT: ["xml_limit", "The report exceeds the XML parser limits. Request a smaller date range."],
+    STATEMENT_SCHEMA: ["unexpected_schema", "Use an XML Activity Flex Query for exactly one IBKR account."],
+    MULTIPLE_ACCOUNTS: ["unexpected_schema", "Report contains multiple accounts."],
+    STATEMENT_FIELDS: ["missing_attributes", "The statement needs Account ID and valid From Date and To Date."],
+    ACCOUNT_INFORMATION_MISSING: ["missing_section", "Enable Account Information."],
+    ACCOUNT_CURRENCY_MISSING: ["missing_attributes", "Account Information needs Currency (account base currency)."],
+    TRADES_MISSING: ["missing_section", "Enable Trades at Executions level."],
+    CASH_TRANSACTIONS_MISSING: ["missing_section", "Enable Cash Transactions."],
+    NAV_MISSING: ["missing_section", "Enable Net Asset Value (NAV) in Base."],
+    OPEN_POSITIONS_MISSING: ["missing_section", "Enable Open Positions at Summary level."],
+    CASH_REPORT_MISSING: ["missing_section", "Enable Cash Report."],
+    NAV_SCHEMA: ["unexpected_schema", "NAV in Base needs account-level valuations by report date."],
+    NAV_FIELDS: ["missing_attributes", "NAV in Base needs valid Report Date and Total."],
+    NAV_DUPLICATE: ["unexpected_schema", "NAV in Base contains duplicate account valuations."],
+    POSITION_FIELDS: ["missing_attributes", "Open Positions is missing Conid, Currency or Quantity."],
+    POSITION_SCHEMA: ["unexpected_schema", "Configure Open Positions at Summary level without model subdivisions."],
+    CASH_SCHEMA: ["unexpected_schema", "Cash Report needs unique account-level currency totals."],
+    CASH_FIELDS: ["missing_attributes", "Cash Report needs Currency and numeric Ending Cash."],
+    VALUATION_DATE_MISMATCH: ["valuation_date_mismatch", "Closing NAV, positions and cash must be from the same statement end date."],
+    PARSER_ERROR: ["unexpected_schema", "The Flex report could not be validated."]
+});
+
+export class FlexReportError extends FlexError {
+    constructor(code) {
+        super(reportErrors[code][1]);
+        this.code = code;
+    }
+}
+
+export function flexReportDiagnostic(error) {
+    const code = error instanceof FlexReportError && Object.hasOwn(reportErrors, error.code) ? error.code : "PARSER_ERROR";
+    const [category, message] = reportErrors[code];
+    return { code, category, message };
+}
+
+function requireSection(statement, name, code) {
+    const section = child(statement, name);
+    if (!section) throw new FlexReportError(code);
+    return section;
+}
+
+function verifyReportDate(row, date) {
+    if (row.reportDate && flexDate(row.reportDate) !== date) throw new FlexReportError("VALUATION_DATE_MISMATCH");
 }
 
 export function flexDate(value) {
@@ -112,7 +159,7 @@ function holding(row, base) {
     const fx = rate(code, base, row.fxRateToBase);
     const conid = identifier(row.conid);
     const quantity = decimal(row.position);
-    if (!conid || !code || quantity === null) throw new FlexError("Open Positions is missing Conid, Currency or Quantity.");
+    if (!conid || !code || quantity === null) throw new FlexReportError("POSITION_FIELDS");
     return {
         conid, symbol: text(row.symbol), name: text(row.description), asset: text(row.assetCategory),
         exchange: text(row.listingExchange), currency: code, quantity,
@@ -124,31 +171,33 @@ function holding(row, base) {
 }
 
 export function parseFlexReport(xml, { history = false } = {}) {
-    const root = parseXml(xml);
+    let root;
+    try { root = parseXml(xml); }
+    catch (error) { throw new FlexReportError(error instanceof FlexXmlLimitError ? "XML_LIMIT" : "XML_INVALID"); }
     const statements = child(root, "FlexStatements")?.children.filter(node => node.name === "FlexStatement") ?? [];
     if (root.name !== "FlexQueryResponse" || statements.length !== 1) {
-        throw new FlexError("Use an XML Activity Flex Query for exactly one IBKR account.");
+        throw new FlexReportError("STATEMENT_SCHEMA");
     }
     const statement = statements[0];
     const account = identifier(statement.attrs.accountId);
     const from = flexDate(statement.attrs.fromDate);
     const to = flexDate(statement.attrs.toDate);
-    const info = child(statement, "AccountInformation")?.attrs;
-    const base = currency(info?.currency ?? info?.baseCurrency);
-    if (!account || !from || !to || from > to || !base) {
-        throw new FlexError("Report needs the account ID, report dates and Account Information base currency.");
-    }
+    if (!account || !from || !to || from > to) throw new FlexReportError("STATEMENT_FIELDS");
+    const info = requireSection(statement, "AccountInformation", "ACCOUNT_INFORMATION_MISSING").attrs;
+    const base = currency(info.currency ?? info.baseCurrency);
+    if (!base) throw new FlexReportError("ACCOUNT_CURRENCY_MISSING");
     for (const section of statement.children) {
         if ([section, ...section.children].some(node => node.attrs.accountId && node.attrs.accountId !== account)) {
-            throw new FlexError("Report contains multiple accounts.");
+            throw new FlexReportError("MULTIPLE_ACCOUNTS");
         }
     }
     const sectionNames = ["Trades", "CashTransactions", "CorporateActions", "Transfers", "TransactionFees"];
-    if (!child(statement, "Trades") || !child(statement, "CashTransactions")) {
-        throw new FlexError("Enable Trades and Cash Transactions in the Activity Flex Query.");
-    }
-    if (!history && (!child(statement, "EquitySummaryInBase") || !child(statement, "CashReport") || !child(statement, "OpenPositions"))) {
-        throw new FlexError("The valuation query needs NAV in Base, Cash Report and Open Positions.");
+    requireSection(statement, "Trades", "TRADES_MISSING");
+    requireSection(statement, "CashTransactions", "CASH_TRANSACTIONS_MISSING");
+    if (!history) {
+        requireSection(statement, "EquitySummaryInBase", "NAV_MISSING");
+        requireSection(statement, "OpenPositions", "OPEN_POSITIONS_MISSING");
+        requireSection(statement, "CashReport", "CASH_REPORT_MISSING");
     }
     const transactions = new Map();
     let warnings = 0;
@@ -164,26 +213,46 @@ export function parseFlexReport(xml, { history = false } = {}) {
         }
     }
     const snapshots = new Map();
-    for (const node of rows(statement, "EquitySummaryInBase")) {
+    const navRows = rows(statement, "EquitySummaryInBase").filter(node =>
+        node.name === "EquitySummaryByReportDateInBase" && !node.attrs.model);
+    if (!history && !navRows.length) throw new FlexReportError("NAV_SCHEMA");
+    for (const node of navRows) {
         const row = node.attrs;
         const date = flexDate(row.reportDate);
         const nav = decimal(row.total);
-        if (!date || nav === null || row.model) continue;
-        if (snapshots.has(date)) throw new FlexError("NAV in Base contains duplicate account valuations.");
+        if (!date || nav === null) {
+            if (!history) throw new FlexReportError("NAV_FIELDS");
+            continue;
+        }
+        if (snapshots.has(date)) throw new FlexReportError("NAV_DUPLICATE");
         snapshots.set(date, { date, nav, base, nav_cents: eurCents(nav, base === "EUR" ? "1" : null) });
     }
     const latest = [...snapshots.values()].sort((a, b) => b.date.localeCompare(a.date))[0];
-    if (!history && !latest) throw new FlexError("NAV in Base needs Report Date and Total.");
+    if (!history && latest.date !== to) throw new FlexReportError("VALUATION_DATE_MISMATCH");
     if (latest?.date === to && child(statement, "OpenPositions") && child(statement, "CashReport")) {
-        const holdings = rows(statement, "OpenPositions").filter(node =>
+        const positionRows = rows(statement, "OpenPositions");
+        const holdings = positionRows.filter(node =>
             node.name === "OpenPosition" && (!node.attrs.levelOfDetail || node.attrs.levelOfDetail.toUpperCase() === "SUMMARY") && !node.attrs.model);
-        const positions = holdings.map(node => holding(node.attrs, base));
+        if (positionRows.length && !holdings.length) throw new FlexReportError("POSITION_SCHEMA");
+        const positions = holdings.map(({ attrs }) => {
+            verifyReportDate(attrs, to);
+            return holding(attrs, base);
+        });
         if (new Set(positions.map(item => item.conid)).size !== positions.length) {
-            throw new FlexError("Configure Open Positions at Summary level without model subdivisions.");
+            throw new FlexReportError("POSITION_SCHEMA");
         }
         latest.holdings = positions;
         const cash = rows(statement, "CashReport").filter(node => node.name === "CashReportCurrency" && !node.attrs.model &&
             ["", "total"].includes((node.attrs.segment ?? "").trim().toLowerCase()));
+        if (!cash.length || new Set(cash.map(node => node.attrs.currency)).size !== cash.length) {
+            throw new FlexReportError("CASH_SCHEMA");
+        }
+        for (const { attrs } of cash) {
+            verifyReportDate(attrs, to);
+            if ((attrs.currency !== "BASE_SUMMARY" && !currency(attrs.currency)) || decimal(attrs.endingCash) === null) {
+                throw new FlexReportError("CASH_FIELDS");
+            }
+        }
         const baseSummary = cash.find(node => node.attrs.currency === "BASE_SUMMARY");
         latest.cash_report_total = decimal(baseSummary?.attrs.endingCash);
         latest.cash_report_cents = eurCents(latest.cash_report_total, base === "EUR" ? "1" : null);
@@ -191,11 +260,6 @@ export function parseFlexReport(xml, { history = false } = {}) {
             currency: row.currency, balance: decimal(row.endingCash),
             eur_cents: eurCents(row.endingCash, rate(row.currency, base, row.fxRateToBase))
         }));
-        if (new Set(latest.cash.map(item => item.currency)).size !== latest.cash.length ||
-            (!latest.cash.length && latest.cash_report_total === null) ||
-            latest.cash.some(item => item.balance === null)) {
-            throw new FlexError("Cash Report needs unique currency totals and Ending Cash.");
-        }
         const navChange = child(statement, "ChangeInNAV");
         const actual = navChange?.attrs.startingValue !== undefined ? navChange.attrs
             : navChange?.children.find(node => !node.attrs.model)?.attrs;
@@ -218,6 +282,5 @@ export function parseFlexReport(xml, { history = false } = {}) {
             };
         }
     }
-    if (!history && !latest.holdings) throw new FlexError("Report needs closing NAV, positions and cash from the same statement date.");
     return { account, base, from, to, warnings, transactions: [...transactions.values()], snapshots: [...snapshots.values()] };
 }

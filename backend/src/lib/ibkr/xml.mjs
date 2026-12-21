@@ -1,5 +1,6 @@
 const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 const invalid = () => new Error("Invalid or unsupported Flex XML");
+export class FlexXmlLimitError extends Error {}
 
 function unescape(value) {
     if (/&(?!#x[0-9a-f]+;|#\d+;|(?:amp|lt|gt|quot|apos);)/i.test(value)) throw invalid();
@@ -14,8 +15,9 @@ function unescape(value) {
 // Flex XML has mixed section names but no DTD. Parse only the XML subset used
 // by Flex, with no external resolution or entity declarations.
 export function parseXml(xml) {
-    if (typeof xml !== "string" || xml.length > 650_000 || /<!|<\?(?!xml\s)/i.test(xml)) throw invalid();
-    const tokens = /<\?xml\s+[^?]*\?>|<\/[\w:.-]+\s*>|<[\w:.-]+(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+/gy;
+    if (typeof xml !== "string") throw invalid();
+    if (xml.length > 650_000) throw new FlexXmlLimitError();
+    const tokens = /<!--(?:[^-]|-(?!-))*-->|<\?xml\s+[^?]*\?>|<\/[\w:.-]+\s*>|<[\w:.-]+(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+/gy;
     const attribute = /\s+([\w:.-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/gy;
     const stack = [];
     let root;
@@ -27,6 +29,7 @@ export function parseXml(xml) {
         if (!match) throw invalid();
         const token = match[0];
         cursor = tokens.lastIndex;
+        if (token.startsWith("<!--")) continue;
         if (token.startsWith("<?")) {
             if (root) throw invalid();
             continue;
@@ -34,7 +37,7 @@ export function parseXml(xml) {
         if (token.startsWith("</")) {
             if (stack.pop()?.name !== token.slice(2, -1).trim()) throw invalid();
         } else if (token.startsWith("<")) {
-            if (++nodes > 8_000 || stack.length > 20) throw invalid();
+            if (++nodes > 8_000 || stack.length > 20) throw new FlexXmlLimitError();
             const name = /^<([\w:.-]+)/.exec(token)[1];
             const selfClosing = token.endsWith("/>");
             const attributes = token.slice(name.length + 1, selfClosing ? -2 : -1).trimEnd();

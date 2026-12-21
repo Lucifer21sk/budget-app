@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { decryptToken, encryptToken } from "../src/lib/ibkr/credentials.mjs";
-import { classifyCash, eurCents, parseFlexReport } from "../src/lib/ibkr/report.mjs";
+import { classifyCash, eurCents, flexReportDiagnostic, parseFlexReport } from "../src/lib/ibkr/report.mjs";
 import { parseXml } from "../src/lib/ibkr/xml.mjs";
 import { fetchFlex } from "../src/lib/ibkr/service.mjs";
 import { advanceJob, enqueue, nextSync, runScheduledInvestments } from "../src/lib/ibkr/sync.mjs";
@@ -14,6 +14,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 
 const secret = Buffer.alloc(32, 99).toString("base64");
 const token = "123456789012345";
+const activityFixture = readFileSync(new URL("./fixtures/ibkr-activity-valuation.xml", import.meta.url), "utf8");
 const xml = (deposit = "1000.20", end = "20261130") => `<?xml version="1.0"?>
 <FlexQueryResponse><FlexStatements count="1"><FlexStatement accountId="FIXTURE1" fromDate="20261101" toDate="${end}">
  <AccountInformation accountId="FIXTURE1" currency="EUR"/>
@@ -144,7 +145,11 @@ test("GitHub report callbacks authenticate, bind jobs to the owner, and import a
     assert.equal(status(historyJob).status, "failed");
     const invalid = await dispatchGithubJob(env, "owner", "history", null, accepted);
     await invoke("claim", manual, "106", invalid);
-    assert.equal((await invoke("report", "<!DOCTYPE FlexQueryResponse>" + xml(), "106", invalid)).status, 422);
+    const invalidXml = await invoke("report", "<!DOCTYPE FlexQueryResponse>" + xml(), "106", invalid);
+    assert.equal(invalidXml.status, 422);
+    assert.deepEqual(await invalidXml.json(), { code: "XML_INVALID", category: "invalid_xml" });
+    assert.match(status(invalid).error, /^\[XML_INVALID\]/);
+    assert.equal((await invoke("report", xml(), "106", invalid)).status, 409);
     const duplicate = await dispatchGithubJob(env, "owner", "history", { from: "2026-11-01", to: "2026-11-30" }, accepted);
     await invoke("claim", manual, "107", duplicate);
     assert.equal((await invoke("report", xml(), "107", duplicate)).status, 204);
@@ -186,6 +191,40 @@ test("GitHub report callbacks authenticate, bind jobs to the owner, and import a
     assert.match(status(oversized).error, /650,000 bytes/);
     assert.equal(status(oversized).imported, 0);
     assert.equal((await portfolioOverview(db, "owner")).portfolio_cents, 120020);
+});
+
+test("Activity Flex valuation wire shape and safe validation categories", () => {
+    const report = parseFlexReport(activityFixture);
+    const closing = report.snapshots.at(-1);
+    assert.equal(closing.nav_cents, 110025);
+    assert.equal(closing.holdings[0].quantity, "2.5");
+    assert.deepEqual(closing.cash.map(row => row.eur_cents), [100000]);
+    assert.deepEqual(report.transactions.map(row => row.type), ["buy", "deposit"]);
+    for (const [input, code, category] of [
+        ["<unclosed>", "XML_INVALID", "invalid_xml"],
+        ["<FlexQueryResponse>" + "<Row/>".repeat(8000) + "</FlexQueryResponse>", "XML_LIMIT", "xml_limit"],
+        ["<TradeConfirmations/>", "STATEMENT_SCHEMA", "unexpected_schema"],
+        [activityFixture.replace(/<AccountInformation[^>]+\/>/, ""), "ACCOUNT_INFORMATION_MISSING", "missing_section"],
+        [activityFixture.replace('currency="EUR" model=""/>', 'model=""/>'), "ACCOUNT_CURRENCY_MISSING", "missing_attributes"],
+        [activityFixture.replace(/<Trades>[\s\S]*?<\/Trades>/, ""), "TRADES_MISSING", "missing_section"],
+        [activityFixture.replace(/<CashTransactions>[\s\S]*?<\/CashTransactions>/, ""), "CASH_TRANSACTIONS_MISSING", "missing_section"],
+        [activityFixture.replace('total="1100.25"', ""), "NAV_FIELDS", "missing_attributes"],
+        [activityFixture.replaceAll("EquitySummaryByReportDateInBase", "OtherRows"), "NAV_SCHEMA", "unexpected_schema"],
+        [activityFixture.replace('levelOfDetail="SUMMARY"', 'levelOfDetail="LOT"'), "POSITION_SCHEMA", "unexpected_schema"],
+        [activityFixture.replace('position="2.5"', ""), "POSITION_FIELDS", "missing_attributes"],
+        [activityFixture.replace('endingCash="1000.00"', ""), "CASH_FIELDS", "missing_attributes"],
+        [activityFixture.replace('reportDate="20261130" conid=', 'reportDate="20261127" conid='), "VALUATION_DATE_MISMATCH", "valuation_date_mismatch"]
+    ]) {
+        assert.throws(() => parseFlexReport(input), error => {
+            const diagnostic = flexReportDiagnostic(error);
+            assert.equal(diagnostic.code, code);
+            assert.equal(diagnostic.category, category);
+            assert.doesNotMatch(JSON.stringify(diagnostic), /FIXTURE1|1100\.25|Synthetic/);
+            return true;
+        });
+    }
+    const cashOnly = activityFixture.replace(/<OpenPositions>[\s\S]*?<\/OpenPositions>/, "<OpenPositions/>");
+    assert.deepEqual(parseFlexReport(cashOnly).snapshots.at(-1).holdings, []);
 });
 
 test("GitHub connection setup contains scheduling settings but no credential fields", () => {

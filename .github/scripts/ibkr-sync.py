@@ -177,6 +177,11 @@ def synchronize(key, run, job):
                 if status == 204:
                     log("Import", started, "report_imported", status)
                     return None
+                if status == 422:
+                    # The Worker has stored a definitive rejection. Do not retry
+                    # the XML or send a redundant failure callback for this job.
+                    log("Import", started, "report_rejected", status)
+                    return "worker_rejected_report"
                 if status is not None and status < 500:
                     break
                 if attempt == 0:
@@ -236,6 +241,8 @@ def main():
         error = "retrieval_failed"
     if error is None:
         return 0
+    if error == "worker_rejected_report":
+        return 1
     report_failure(key, run, str(job["id"]), error)
     return 1
 

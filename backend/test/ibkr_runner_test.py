@@ -93,6 +93,16 @@ class RunnerTest(unittest.TestCase):
         result, categories, requests = self.run_fixture([(204, b"")], {**SECRETS, "GITHUB_EVENT_NAME": "schedule"})
         self.assertEqual((result, categories, len(requests)), (0, ["no_job"], 1))
 
+    def test_definitive_report_rejection_is_not_retried_or_reported_again(self):
+        claim = b'{"job":{"id":16,"kind":"connect"}}'
+        result, categories, requests = self.run_fixture([
+            (200, claim), (200, GENERATED), (200, REPORT), (422, b'{"code":"NAV_MISSING"}')
+        ])
+        self.assertEqual(result, 1)
+        self.assertEqual(categories, ["report_requested", "report_retrieved", "report_rejected"])
+        self.assertEqual(len(requests), 4)
+        self.assertTrue(requests[-1][2].endswith("/report"))
+
     def test_oversized_response_retries_failure_callback_without_uploading_xml(self):
         claim = b'{"job":{"id":14,"kind":"connect"}}'
         result, categories, requests = self.run_fixture([
