@@ -4,6 +4,7 @@ import { readBody, validDate, validId } from "../lib/income.js";
 import { encryptToken } from "../lib/ibkr/credentials.mjs";
 import { advanceJob, enqueue, nextSync } from "../lib/ibkr/sync.mjs";
 import { portfolioHistory, portfolioOverview } from "../lib/ibkr/portfolio.mjs";
+import { dispatchGithubJob, githubOwner, githubReady, githubSelected } from "../lib/ibkr/github.mjs";
 
 const ibkr = new Hono();
 ibkr.use("*", requireAuth);
@@ -12,19 +13,19 @@ ibkr.use("*", async (c, next) => {
     await next();
 });
 
-const jobFields = "id,kind,status,due,started_at,completed_at,report_date,imported,updated,duplicates,error";
+const jobFields = "id,kind,status,due,started_at,completed_at,report_date,imported,updated,duplicates,error,provider,trigger_source,phase,workflow_run,requested_from,requested_to";
 const active = "status IN ('queued','waiting')";
 const types = ["deposit","withdrawal","buy","sell","dividend","tax","commission","fee","conversion",
     "reinvestment","corporate","other","internal","transfer_unclassified"];
 
-function settings(body) {
-    const query = body.queryId;
+function settings(body, github = false) {
+    const query = github ? "" : body.queryId;
     const history = body.historyQueryId || null;
-    const zone = body.timezone ?? "UTC";
-    const hour = body.hour ?? 12;
+    const zone = body.timezone ?? (github ? "Europe/Berlin" : "UTC");
+    const hour = body.hour ?? (github ? 8 : 12);
     const auto = body.autoSync ?? false;
     const expires = body.expires || null;
-    if (typeof query !== "string" || !/^\d{1,20}$/.test(query) ||
+    if ((!github && (typeof query !== "string" || !/^\d{1,20}$/.test(query))) ||
         (history !== null && (typeof history !== "string" || !/^\d{1,20}$/.test(history))) ||
         !validDate(body.trackingStart) || (expires !== null && !validDate(expires)) ||
         typeof auto !== "boolean" || !Number.isInteger(hour) || hour < 0 || hour > 23 ||
@@ -37,6 +38,14 @@ function settings(body) {
     };
 }
 
+async function queueGithub(c, kind, config) {
+    const user = c.get("user").id;
+    if (!githubOwner(c.env, user) || !githubReady(c.env)) return c.json({ error: "GitHub synchronization is not configured for this user." }, 503);
+    const id = await dispatchGithubJob(c.env, user, kind, config);
+    if (!id) return c.json({ error: "A synchronization is already running." }, 409);
+    return c.json({ job: await publicJob(c.env.DB, user, id) }, 202);
+}
+
 async function publicJob(db, user, id) {
     return db.prepare(`SELECT ${jobFields} FROM ibkr_jobs WHERE user_id=? AND id=?`).bind(user, id).first();
 }
@@ -47,10 +56,11 @@ ibkr.get("/", async c => {
     const [[connection, jobs, coverage], portfolio] = await Promise.all([
         db.batch([
             db.prepare(`
-                SELECT token_cipher IS NOT NULL AS connected,query_id,history_query_id,tracking_start,
+                SELECT CASE WHEN ? THEN github_connected ELSE token_cipher IS NOT NULL END AS connected,
+                    CASE WHEN NOT ? THEN query_id END AS query_id,CASE WHEN NOT ? THEN history_query_id END AS history_query_id,tracking_start,
                     auto_sync,sync_hour,sync_zone,token_expires,next_sync,last_success
                 FROM ibkr_connections WHERE user_id=?
-            `).bind(user),
+            `).bind(githubSelected(c.env), githubSelected(c.env), githubSelected(c.env), user),
             db.prepare(`SELECT ${jobFields} FROM ibkr_jobs WHERE user_id=? ORDER BY id DESC LIMIT 20`).bind(user),
             db.prepare(`
                 SELECT from_date,to_date,warnings FROM ibkr_coverage WHERE user_id=? ORDER BY from_date,to_date
@@ -58,7 +68,11 @@ ibkr.get("/", async c => {
         ]),
         portfolioOverview(db, user)
     ]);
-    return c.json({ connection: connection.results[0] ?? null, jobs: jobs.results, coverage: coverage.results, portfolio });
+    const github = githubSelected(c.env);
+    return c.json({ connection: connection.results[0] ?? null, jobs: jobs.results.filter(job =>
+        !github || job.provider === "github" || !["queued", "waiting"].includes(job.status)),
+        coverage: coverage.results, portfolio, provider: github ? "github" : "direct",
+        syncReady: githubOwner(c.env, user) && githubReady(c.env) });
 });
 
 ibkr.get("/history", async c => c.json(await portfolioHistory(c.env.DB, c.get("user").id)));
@@ -115,6 +129,11 @@ ibkr.get("/holdings/:conid", async c => {
 ibkr.post("/connection", async c => {
     const body = await readBody(c);
     if (!body) return c.json({ error: "Invalid connection settings." }, 400);
+    if (githubSelected(c.env)) {
+        const config = settings(body, true);
+        if (!config || "token" in body || body.test) return c.json({ error: "Configure Flex credentials in GitHub and enter valid synchronization settings." }, 400);
+        return queueGithub(c, "connect", config);
+    }
     const config = settings(body);
     if (!config || typeof body.token !== "string" || !/^\d{8,48}$/.test(body.token.trim()) ||
         (body.test !== undefined && typeof body.test !== "boolean")) {
@@ -131,16 +150,18 @@ ibkr.post("/connection", async c => {
 
 ibkr.patch("/settings", async c => {
     const body = await readBody(c);
-    const config = body && settings(body);
+    const github = githubSelected(c.env);
+    const config = body && settings(body, github);
     if (!config) return c.json({ error: "Invalid synchronization settings." }, 400);
     const user = c.get("user").id;
+    if (github && !githubOwner(c.env, user)) return c.json({ error: "Synchronization is unavailable." }, 403);
     const result = await c.env.DB.prepare(`
         UPDATE ibkr_connections SET tracking_start=?,auto_sync=?,sync_hour=?,sync_zone=?,
-            token_expires=?,next_sync=?,history_query_id=?
-        WHERE user_id=? AND token_cipher IS NOT NULL
+            token_expires=?,next_sync=?,history_query_id=CASE WHEN ? THEN history_query_id ELSE ? END
+        WHERE user_id=? AND ${github ? "github_connected=1" : "token_cipher IS NOT NULL"}
             AND NOT EXISTS (SELECT 1 FROM ibkr_jobs WHERE user_id=? AND ${active})
     `).bind(config.tracking_start, config.auto_sync, config.sync_hour, config.sync_zone, config.token_expires,
-        config.auto_sync ? nextSync(config.sync_hour, config.sync_zone) : null, config.history_query_id, user, user).run();
+        config.auto_sync ? nextSync(config.sync_hour, config.sync_zone) : null, github, config.history_query_id, user, user).run();
     if (!result.meta.changes) return c.json({ error: "Connect an account or wait for the current synchronization to finish." }, 409);
     return c.json({ success: true });
 });
@@ -148,6 +169,16 @@ ibkr.patch("/settings", async c => {
 ibkr.delete("/connection", async c => {
     const db = c.env.DB;
     const user = c.get("user").id;
+    if (githubSelected(c.env)) {
+        if (!githubOwner(c.env, user)) return c.json({ error: "Synchronization is unavailable." }, 403);
+        if (await db.prepare(`SELECT id FROM ibkr_jobs WHERE user_id=? AND provider='github' AND ${active}`).bind(user).first()) {
+            return c.json({ error: "Wait for the current synchronization to finish." }, 409);
+        }
+        await db.prepare(`UPDATE ibkr_connections SET github_connected=0,auto_sync=0,next_sync=NULL
+            WHERE user_id=? AND NOT EXISTS (SELECT 1 FROM ibkr_jobs WHERE user_id=? AND provider='github' AND ${active})`)
+            .bind(user, user).run();
+        return c.json({ success: true });
+    }
     await db.batch([
         db.prepare(`
             UPDATE ibkr_jobs SET status='cancelled',completed_at=CURRENT_TIMESTAMP,lease_id=NULL,
@@ -168,13 +199,22 @@ ibkr.post("/sync", async c => {
         return c.json({ error: "Choose an historical date range of at most 365 days." }, 400);
     }
     const user = c.get("user").id;
-    const connection = await c.env.DB.prepare("SELECT token_cipher IS NOT NULL AS connected FROM ibkr_connections WHERE user_id=?")
+    const github = githubSelected(c.env);
+    const connection = await c.env.DB.prepare(`SELECT ${github ? "github_connected" : "token_cipher IS NOT NULL"} AS connected FROM ibkr_connections WHERE user_id=?`)
         .bind(user).first();
     if (!connection?.connected) return c.json({ error: "Connect an IBKR account first." }, 409);
     const history = Boolean(from || body.history === true);
+    if (github) return queueGithub(c, history ? "history" : "sync", from ? { from, to } : null);
     const job = await enqueue(c.env.DB, user, history ? "history" : "sync", from ? { from, to } : null);
     if (!job) return c.json({ error: "A synchronization is already running." }, 409);
     return c.json({ job: await publicJob(c.env.DB, user, job.id) }, 202);
+});
+
+ibkr.get("/sync/:id", async c => {
+    const id = Number(c.req.param("id"));
+    if (!validId(id)) return c.json({ error: "Invalid synchronization ID." }, 400);
+    const job = await publicJob(c.env.DB, c.get("user").id, id);
+    return job ? c.json({ job }) : c.json({ error: "Synchronization not found." }, 404);
 });
 
 ibkr.post("/sync/:id/advance", async c => {
@@ -182,7 +222,7 @@ ibkr.post("/sync/:id/advance", async c => {
     const user = c.get("user").id;
     if (!validId(id)) return c.json({ error: "Invalid synchronization ID." }, 400);
     if (!await publicJob(c.env.DB, user, id)) return c.json({ error: "Synchronization not found." }, 404);
-    await advanceJob(c.env, id, user);
+    if (!githubSelected(c.env)) await advanceJob(c.env, id, user);
     return c.json({ job: await publicJob(c.env.DB, user, id) });
 });
 

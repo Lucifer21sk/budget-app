@@ -1,0 +1,92 @@
+import contextlib
+import http.client
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+
+
+RUNNER = Path(__file__).resolve().parents[2] / ".github/scripts/ibkr-sync.py"
+TOKEN, QUERY, REFERENCE = "123456789012345", "908471", "77889901010"
+SECRETS = {
+    "IBKR_SYNC_SECRET": "ab" * 32,
+    "IBKR_FLEX_TOKEN": TOKEN,
+    "IBKR_HISTORICAL_QUERY_ID": QUERY,
+    "IBKR_VALUATION_QUERY_ID": QUERY,
+    "GITHUB_RUN_ID": "789",
+    "GITHUB_EVENT_NAME": "workflow_dispatch",
+}
+GENERATED = (
+    f"<FlexStatementResponse><Status>Success</Status><ReferenceCode>{REFERENCE}</ReferenceCode>"
+    "<url>https://untrusted.invalid</url></FlexStatementResponse>"
+).encode()
+PENDING = b"<FlexStatementResponse><Status>Warn</Status><ErrorCode>1019</ErrorCode></FlexStatementResponse>"
+REPORT = b'<FlexQueryResponse><FlexStatements><FlexStatement accountId="private-fixture"/></FlexStatements></FlexQueryResponse>'
+
+
+class RunnerTest(unittest.TestCase):
+    def run_fixture(self, responses, env=SECRETS):
+        requests = []
+        outcome = iter(responses)
+        scripted = runpy.run_path(str(RUNNER))
+        logs = io.StringIO()
+
+        class FakeHTTPS:
+            def __init__(self, host, **_):
+                self.host = host
+
+            def request(self, method, path, headers, body=None):
+                requests.append((self.host, method, path, headers, body))
+
+            def getresponse(self):
+                status, payload = next(outcome)
+                response = type("Response", (), {
+                    "__enter__": lambda self: self,
+                    "__exit__": lambda *args: None,
+                    "read": lambda self, size: payload[:size],
+                })()
+                response.status = status
+                return response
+
+            def close(self):
+                pass
+
+        with patch.object(http.client, "HTTPSConnection", FakeHTTPS), patch.dict(os.environ, env, clear=True), \
+                patch.object(scripted["time"], "sleep"), contextlib.redirect_stdout(logs):
+            result = scripted["main"]()
+        for secret in (TOKEN, QUERY, REFERENCE, "private-fixture", "untrusted.invalid", SECRETS["IBKR_SYNC_SECRET"]):
+            self.assertNotIn(secret, logs.getvalue())
+        return result, [json.loads(line)["category"] for line in logs.getvalue().splitlines()], requests
+
+    def test_historical_retrieval_and_upload(self):
+        claim = b'{"job":{"id":12,"kind":"history","requested_from":"2026-01-01","requested_to":"2026-01-07"}}'
+        result, categories, requests = self.run_fixture([
+            (200, claim), (200, GENERATED), (200, PENDING), (200, REPORT), (500, b""), (204, b"")
+        ])
+        self.assertEqual(result, 0)
+        self.assertEqual(categories, ["report_requested", "report_pending", "report_retrieved", "report_imported"])
+        self.assertIn("fd=20260101&td=20260107", requests[1][2])
+        self.assertTrue(all(call[0] == "ndcdyn.interactivebrokers.com" for call in requests[1:4]))
+        self.assertTrue(all(call[4] == REPORT and call[2].endswith("/report") for call in requests[-2:]))
+        self.assertNotEqual(requests[-2][3]["X-Sync-Nonce"], requests[-1][3]["X-Sync-Nonce"])
+
+    def test_redirect_and_expired_token_report_failures(self):
+        claim = b'{"job":{"id":13,"kind":"sync"}}'
+        expired = b"<FlexStatementResponse><Status>Fail</Status><ErrorCode>1012</ErrorCode></FlexStatementResponse>"
+        for status, body, expected in ((302, b"", "retrieval_failed"), (200, expired, "token_expired")):
+            with self.subTest(status=status):
+                result, _, requests = self.run_fixture([(200, claim), (status, body), (204, b"")])
+                self.assertEqual(result, 1)
+                self.assertEqual(len(requests), 3)
+                self.assertEqual(json.loads(requests[-1][4]), {"category": expected})
+
+    def test_unclaimed_schedule_does_not_contact_ibkr(self):
+        result, categories, requests = self.run_fixture([(204, b"")], {**SECRETS, "GITHUB_EVENT_NAME": "schedule"})
+        self.assertEqual((result, categories, len(requests)), (0, ["no_job"], 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

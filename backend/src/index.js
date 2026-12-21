@@ -12,6 +12,7 @@ import investments from "./routes/investments.js";
 import investmentTransactions from "./routes/investment-transactions.js";
 import ibkr from "./routes/ibkr.js";
 import { runScheduledInvestments } from "./lib/ibkr/sync.mjs";
+import { githubCallback, githubSelected, reconcileGithubJobs } from "./lib/ibkr/github.mjs";
 import dashboard from "./routes/dashboard.js";
 import { apiHeaders, deploymentPolicy, requestIsAllowed } from "./lib/deployment.mjs";
 import { provisionOwner } from "./routes/owner-setup.js";
@@ -37,6 +38,7 @@ app.route("/api/finance/investment-accounts", investmentAccounts);
 app.route("/api/finance/investments", investments);
 app.route("/api/finance/investment-transactions", investmentTransactions);
 app.route("/api/finance/ibkr", ibkr);
+app.post("/api/service/ibkr/:action", c => githubCallback(c.env, c.req.raw, c.req.param("action")));
 
 
 // Health check
@@ -91,7 +93,8 @@ export default {
             console.warn("ibkr_flex", { category: "invalid_worker_configuration", source: "cron", versionId: env.CF_VERSION_METADATA?.id });
             return;
         }
-        ctx.waitUntil(runScheduledInvestments(env).catch(() => {
+        const work = githubSelected(env) ? reconcileGithubJobs(env) : runScheduledInvestments(env);
+        ctx.waitUntil(work.catch(() => {
             console.error("ibkr_flex", { category: "unexpected_runtime_error", source: "cron", versionId: env.CF_VERSION_METADATA?.id });
         }));
     }

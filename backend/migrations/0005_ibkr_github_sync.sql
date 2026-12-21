@@ -1,0 +1,11 @@
+ALTER TABLE ibkr_connections ADD COLUMN provider TEXT NOT NULL DEFAULT 'direct';
+ALTER TABLE ibkr_connections ADD COLUMN github_connected INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ibkr_jobs ADD COLUMN provider TEXT NOT NULL DEFAULT 'direct';
+ALTER TABLE ibkr_jobs ADD COLUMN trigger_source TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE ibkr_jobs ADD COLUMN workflow_run TEXT;
+ALTER TABLE ibkr_jobs ADD COLUMN phase TEXT;
+ALTER TABLE ibkr_jobs ADD COLUMN requested_from TEXT;
+ALTER TABLE ibkr_jobs ADD COLUMN requested_to TEXT;
+CREATE UNIQUE INDEX ibkr_github_run ON ibkr_jobs(workflow_run) WHERE workflow_run IS NOT NULL;
+CREATE TABLE ibkr_sync_nonces (nonce TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+CREATE INDEX ibkr_sync_nonce_expiry ON ibkr_sync_nonces(expires);

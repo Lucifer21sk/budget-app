@@ -36,6 +36,7 @@ preview_urls = false
 
 [env.production.vars]
 APP_ENV = "production"
+IBKR_SYNC_PROVIDER = "github"
 BETTER_AUTH_URL = "https://budget-app-api-production.patrik-pejchal.workers.dev"
 
 [env.production.triggers]

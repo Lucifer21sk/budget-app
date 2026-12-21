@@ -28,7 +28,7 @@ export async function enqueue(db, userId, kind, settings = null, cipher = null) 
     `).bind(userId, kind, Date.now(), userId, settings && JSON.stringify(settings), cipher).first();
 }
 
-async function saveImport(db, job, report, fxRows, config, previous) {
+export async function saveImport(db, job, report, fxRows, config, previous) {
     const args = [job.id, job.user_id, job.lease_id];
     const bindJson = data => {
         const json = JSON.stringify(data);
@@ -87,7 +87,19 @@ async function saveImport(db, job, report, fxRows, config, previous) {
             FROM json_each(?) WHERE EXISTS (${guard}) ON CONFLICT DO NOTHING
         `).bind(bindJson(fxRows), ...args)
     ];
-    if (activate) {
+    if (activate && job.provider === "github") {
+        statements.push(db.prepare(`
+            INSERT INTO ibkr_connections(user_id,account_id,query_id,tracking_start,auto_sync,sync_hour,
+                sync_zone,token_expires,next_sync,last_success,provider,github_connected)
+            SELECT ?,?,'',?,?,?,?,?,?,?,'github',1 WHERE EXISTS (${guard})
+            ON CONFLICT(user_id) DO UPDATE SET tracking_start=excluded.tracking_start,
+                auto_sync=excluded.auto_sync,sync_hour=excluded.sync_hour,sync_zone=excluded.sync_zone,
+                token_expires=excluded.token_expires,next_sync=excluded.next_sync,last_success=excluded.last_success,
+                provider='github',github_connected=1
+        `).bind(job.user_id, report.account, config.tracking_start, config.auto_sync, config.sync_hour,
+            config.sync_zone, config.token_expires, config.auto_sync ? nextSync(config.sync_hour, config.sync_zone) : null,
+            now, ...args));
+    } else if (activate) {
         statements.push(db.prepare(`
             INSERT INTO ibkr_connections(user_id,account_id,token_cipher,query_id,history_query_id,
                 tracking_start,auto_sync,sync_hour,sync_zone,token_expires,next_sync,last_success)
@@ -106,10 +118,10 @@ async function saveImport(db, job, report, fxRows, config, previous) {
     }
     statements.push(db.prepare(`
         UPDATE ibkr_jobs SET status='success',completed_at=?,report_date=?,lease_id=NULL,reference_code=NULL,
-            token_cipher=NULL,settings=NULL,error=NULL
+            token_cipher=NULL,settings=NULL,error=NULL,phase=NULL
         WHERE id=? AND user_id=? AND lease_id=? AND ${active}
     `).bind(now, latest ?? report.to, ...args));
-    if (activate && !previous && (config.history_query_id ||
+    if (activate && job.provider !== "github" && !previous && (config.history_query_id ||
         Date.parse(report.to) - Date.parse(report.from) < 364 * 86_400_000)) {
         const override = config.history_query_id ? null : JSON.stringify({
             from: new Date(Date.parse(report.to) - 364 * 86_400_000).toISOString().slice(0, 10),

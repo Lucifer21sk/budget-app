@@ -13,7 +13,11 @@ const setupToken = "isolated_setup_token_used_only_by_the_test_harness";
 const bootstrapSecrets = {
     BETTER_AUTH_SECRET: secret,
     ACCOUNT_SETUP_TOKEN: setupToken,
-    IBKR_TOKEN_KEY: Buffer.alloc(32, 13).toString("base64")
+    IBKR_TOKEN_KEY: Buffer.alloc(32, 13).toString("base64"),
+    IBKR_SYNC_SECRET: "ab".repeat(32),
+    IBKR_GITHUB_DISPATCH_TOKEN: "synthetic-dispatch-token",
+    IBKR_SYNC_OWNER_ID: "designated-test-owner",
+    IBKR_SYNC_ACCOUNT_ID: "FIXTURE1"
 };
 const prodOrigin = "https://budget-app.fixture.workers.dev";
 
@@ -96,6 +100,7 @@ test("isolated production-mode Worker serves assets and permits exactly one priv
     assert.equal((await request("/api/db-test")).status, 404);
     assert.equal((await request("/api/finance/dashboard")).status, 401);
     assert.equal((await request("/api/finance/ibkr")).status, 401);
+    assert.equal((await post("/api/service/ibkr/report", {})).status, 401);
     assert.deepEqual(await (await request("/api/config")).json(), { registrationEnabled: false });
 
     const user = { name: "Owner fixture", email: "private@example.test", password: "a-test-password-long-enough" };
@@ -122,6 +127,14 @@ test("isolated production-mode Worker serves assets and permits exactly one priv
     assert.match(sessionCookie, /SameSite=Lax/i);
     assert.match(signedIn.headers.get("cache-control"), /no-store/);
     const cookie = sessionCookie.split(";")[0];
+    const ibkr = await request("/api/finance/ibkr", { headers: { cookie } });
+    assert.equal(ibkr.status, 200);
+    const ibkrState = await ibkr.json();
+    assert.equal(ibkrState.provider, "github");
+    assert.equal(ibkrState.syncReady, false);
+    assert.deepEqual(ibkrState.jobs, []);
+    assert.equal((await post("/api/finance/ibkr/connection", { trackingStart: "2026-01-01" },
+        { cookie, Origin: prodOrigin })).status, 503);
     const privateData = await request("/api/finance/dashboard", { headers: { cookie } });
     assert.equal(privateData.status, 200);
     assert.match(privateData.headers.get("cache-control"), /no-store/);

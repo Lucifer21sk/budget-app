@@ -8,6 +8,9 @@ import { parseXml } from "../src/lib/ibkr/xml.mjs";
 import { fetchFlex } from "../src/lib/ibkr/service.mjs";
 import { advanceJob, enqueue, nextSync, runScheduledInvestments } from "../src/lib/ibkr/sync.mjs";
 import { brokerageBudget, portfolioHistory, portfolioOverview } from "../src/lib/ibkr/portfolio.mjs";
+import { dispatchGithubJob, githubCallback, reconcileGithubJobs, recoverGithubJobs } from "../src/lib/ibkr/github.mjs";
+import { connectScreen } from "../../frontend/js/investments/settings.js";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 
 const secret = Buffer.alloc(32, 99).toString("base64");
 const token = "123456789012345";
@@ -42,6 +45,7 @@ function database() {
     const sql = new DatabaseSync(":memory:");
     sql.exec(`CREATE TABLE user(id TEXT PRIMARY KEY); INSERT INTO user VALUES ('owner'),('other');`);
     sql.exec(readFileSync(new URL("../migrations/0003_ibkr.sql", import.meta.url), "utf8"));
+    sql.exec(readFileSync(new URL("../migrations/0005_ibkr_github_sync.sql", import.meta.url), "utf8"));
     function statement(query, args = []) {
         return {
             bind: (...values) => statement(query, values),
@@ -66,6 +70,118 @@ function database() {
         }
     };
 }
+
+test("GitHub report callbacks authenticate, bind jobs to the owner, and import atomically", async () => {
+    const db = database();
+    const env = { DB: db, IBKR_SYNC_PROVIDER: "github", IBKR_SYNC_OWNER_ID: "owner",
+        IBKR_SYNC_ACCOUNT_ID: "FIXTURE1", IBKR_SYNC_SECRET: "ab".repeat(32), IBKR_GITHUB_DISPATCH_TOKEN: "fixture" };
+    const previousCipher = "existing-fixture-cipher";
+    db.sql.prepare(`INSERT INTO ibkr_connections(user_id,account_id,query_id,token_cipher,tracking_start)
+        VALUES('owner','FIXTURE1','111',?,'2026-11-04')`).run(previousCipher);
+    const settings = { tracking_start: "2026-11-04", auto_sync: 1, sync_hour: 8, sync_zone: "Europe/Berlin", token_expires: null };
+    const status = id => db.sql.prepare("SELECT * FROM ibkr_jobs WHERE id=?").get(id);
+    let dispatches = 0;
+    const dispatch = async (url, options) => {
+        dispatches++;
+        assert.match(url, /^https:\/\/api\.github\.com\/repos\/Lucifer21sk\/budget-app\/actions\/workflows\/ibkr-sync\.yml\/dispatches$/);
+        assert.equal(options.redirect, "manual");
+        assert.equal(JSON.parse(options.body).ref, "main");
+        throw new Error("Ambiguous dispatch");
+    };
+    const id = await dispatchGithubJob(env, "owner", "connect", settings, dispatch);
+    assert.equal(status(id).status, "queued");
+    assert.equal(await dispatchGithubJob(env, "owner", "connect", settings, dispatch), null);
+    assert.equal(dispatches, 1);
+    function signed(action, body, run, job = 0, timestamp = Date.now()) {
+        const nonce = randomBytes(16).toString("hex");
+        const digest = createHash("sha256").update(body).digest("hex");
+        const signature = createHmac("sha256", Buffer.from(env.IBKR_SYNC_SECRET, "hex"))
+            .update(["ibkr-sync-v1", action, timestamp, nonce, run, job, digest].join("\n")).digest("hex");
+        return new Request("https://fixture.test/api/service/ibkr/" + action, { method: "POST", body,
+            headers: { "x-sync-time": timestamp, "x-sync-nonce": nonce, "x-sync-run": run,
+                "x-sync-job": job, "x-sync-signature": signature } });
+    }
+    const fx = async () => Response.json([{ base:"USD",quote:"EUR",date:"2026-11-11",rate:0.91 }]);
+    const invoke = (action, body, run, job, time) => githubCallback(env, signed(action, body, run, job, time), action, fx);
+    const manual = '{"source":"manual"}';
+    const schedule = '{"source":"schedule"}';
+    const signedClaim = signed("claim", manual, "101", id);
+    const badClaim = new Request(signedClaim.url, { method: "POST", headers: signedClaim.headers, body: schedule });
+    assert.equal((await githubCallback(env, badClaim, "claim", fx)).status, 401);
+    assert.equal((await invoke("claim", manual, "101", id, Date.now() - 301_000)).status, 401);
+    const claimResponse = await githubCallback(env, signedClaim.clone(), "claim", fx);
+    assert.equal(claimResponse.status, 200);
+    assert.equal((await claimResponse.json()).job.id, id);
+    assert.equal((await githubCallback(env, signedClaim, "claim", fx)).status, 401);
+    assert.equal((await invoke("report", xml(), "999", id)).status, 409);
+    assert.equal((await invoke("report", "x".repeat(650_001), "101", id)).status, 413);
+    assert.equal((await invoke("report", xml(), "101", id)).status, 204);
+    assert.equal((await invoke("report", xml(), "101", id)).status, 204);
+    assert.equal(status(id).imported, 8);
+    const connection = db.sql.prepare("SELECT * FROM ibkr_connections WHERE user_id='owner'").get();
+    assert.equal(connection.github_connected, 1);
+    assert.equal(connection.token_cipher, previousCipher);
+    assert.equal((await brokerageBudget(db, "owner", "2026-11")).transfer_cents, -10000);
+    assert.equal((await brokerageBudget(db, "other", "2026-11")).transfer_cents, 0);
+
+    const other = await enqueue(db, "other", "sync");
+    assert.equal((await invoke("claim", manual, "102", other.id)).status, 204);
+    db.sql.exec("UPDATE ibkr_connections SET auto_sync=0,next_sync=0");
+    assert.equal((await invoke("claim", schedule, "102")).status, 204);
+    db.sql.exec("UPDATE ibkr_connections SET auto_sync=1,next_sync=0");
+    const scheduled = (await (await invoke("claim", schedule, "103")).json()).job.id;
+    assert.equal(status(scheduled).trigger_source, "schedule");
+    assert.ok(db.sql.prepare("SELECT next_sync FROM ibkr_connections").get().next_sync > Date.now());
+    assert.equal((await invoke("claim", schedule, "104")).status, 204);
+    assert.equal((await invoke("fail", '{"category":"token_expired"}', "103", scheduled)).status, 204);
+    assert.match(status(scheduled).error, /expired/);
+
+    const accepted = async () => new Response(null, { status: 204 });
+    const historyJob = await dispatchGithubJob(env, "owner", "history", { from: "2026-11-01", to: "2026-11-30" }, accepted);
+    const history = (await (await invoke("claim", manual, "105", historyJob)).json()).job;
+    assert.equal(history.requested_from, "2026-11-01");
+    assert.equal((await invoke("report", xml().replaceAll("FIXTURE1", "OTHER"), "105", historyJob)).status, 422);
+    assert.equal(status(historyJob).status, "failed");
+    const invalid = await dispatchGithubJob(env, "owner", "history", null, accepted);
+    await invoke("claim", manual, "106", invalid);
+    assert.equal((await invoke("report", "<!DOCTYPE FlexQueryResponse>" + xml(), "106", invalid)).status, 422);
+    const duplicate = await dispatchGithubJob(env, "owner", "history", { from: "2026-11-01", to: "2026-11-30" }, accepted);
+    await invoke("claim", manual, "107", duplicate);
+    assert.equal((await invoke("report", xml(), "107", duplicate)).status, 204);
+    assert.equal(status(duplicate).duplicates, 8);
+    assert.equal(status(duplicate).imported, 0);
+    assert.equal((await invoke("claim", schedule, "108")).status, 204);
+
+    const interrupted = await dispatchGithubJob(env, "owner", "sync", null, accepted);
+    await invoke("claim", manual, "109", interrupted);
+    await recoverGithubJobs(env, Date.now() + 46 * 60_000);
+    assert.equal(status(interrupted).status, "failed");
+    assert.equal((await invoke("report", xml(), "109", interrupted)).status, 409);
+    const rejected = await dispatchGithubJob(env, "owner", "sync", null, async () => new Response(null, { status: 403 }));
+    assert.equal(status(rejected).status, "failed");
+    const tracked = await dispatchGithubJob(env, "owner", "sync", null, async (_url, options) => {
+        assert.equal(JSON.parse(options.body).return_run_details, true);
+        return Response.json({ workflow_run_id: 110 });
+    });
+    assert.equal(status(tracked).workflow_run, "110");
+    assert.equal((await invoke("claim", manual, "111", tracked)).status, 204);
+    assert.equal((await invoke("claim", manual, "110", tracked)).status, 200);
+    await reconcileGithubJobs(env, async url => {
+        assert.match(url, /\/actions\/runs\/110$/);
+        return Response.json({ status: "completed", conclusion: "cancelled" });
+    }, Date.now() + 6 * 60_000);
+    assert.match(status(tracked).error, /without a completed import/);
+    assert.equal((await portfolioOverview(db, "owner")).portfolio_cents, 120020);
+});
+
+test("GitHub connection setup contains scheduling settings but no credential fields", () => {
+    const setup = connectScreen(null, { github: true, ready: true });
+    assert.match(setup, /GitHub Actions/);
+    assert.match(setup, /Europe\/Berlin/);
+    assert.match(setup, /value="8"/);
+    assert.doesNotMatch(setup, /name="(?:token|queryId|historyQueryId)"/);
+    assert.doesNotMatch(connectScreen(null, { github: true }), /data-connect/);
+});
 
 test("authenticated encryption uses unique nonces and binds tokens to their user", async () => {
     const first = await encryptToken(secret, "owner", token);
