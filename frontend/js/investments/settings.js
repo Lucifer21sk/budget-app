@@ -77,6 +77,7 @@ export function showSettings(dialog, connection, { save, replace, disconnect, ba
         connectionFields(connection, { token:true }), "Validate and replace", data => replace(connectionData(data)));
     view.body.querySelector('[data-settings="history"]').onclick = () => dialog.form("Backfill IBKR history",
         `<p class="income-muted">Request up to 365 days. Leave both dates blank to use the Historical query’s configured range.</p>
+        ${github ? '<p class="income-muted">Weekend boundaries expand to weekdays to include weekend activity. The job shows the selected and adjusted ranges; coverage only shows imported report dates.</p>' : ''}
         <div class="income-fields"><label>From <input type="date" name="from"></label>
         <label>To <input type="date" name="to" max="${localDateKey()}"></label></div>`,
         "Queue historical import", data => backfill({ history:true, from:data.get("from"), to:data.get("to") }));

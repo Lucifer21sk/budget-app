@@ -1,6 +1,7 @@
 import { fillHistoricalRates } from "./fx.mjs";
 import { FlexReportError, flexReportDiagnostic, parseFlexReport } from "./report.mjs";
 import { nextSync, saveImport } from "./sync.mjs";
+import { historicalRanges } from "./history-range.mjs";
 
 const active = "status IN ('queued','waiting')";
 const maxAge = 45 * 60_000;
@@ -14,6 +15,8 @@ const failureMessages = {
     credentials_rejected: "IBKR rejected the Flex credentials or query.",
     report_too_large: "The report exceeds 650,000 bytes. Shorten the valuation query in IBKR Client Portal, or choose a smaller historical range.",
     retrieval_failed: "GitHub Actions could not retrieve a valid IBKR report.",
+    statement_unavailable_1003: "IBKR 1003: Statement is not available. Check the range in IBKR Client Portal; retry once closing statements are available or choose a smaller range with confirmed statement dates.",
+    history_range_unavailable: "No eligible weekday range could be recorded for this backfill. Wait for the next statement or request a smaller range.",
     upload_failed: "GitHub Actions could not upload the report."
 };
 
@@ -71,10 +74,11 @@ export async function dispatchGithubJob(env, user, kind, settings, request = fet
     // Retire direct work for the selected owner without deleting stored credentials.
     await db.prepare(`UPDATE ibkr_jobs SET status='cancelled', completed_at=CURRENT_TIMESTAMP, lease_id=NULL
         WHERE user_id=? AND provider='direct' AND ${active}`).bind(user).run();
-    const job = await db.prepare(`INSERT INTO ibkr_jobs(user_id,kind,due,settings,provider,requested_from,requested_to)
-        VALUES(?,?,?,?,'github',?,?) ON CONFLICT DO NOTHING RETURNING id`)
+    const effective = kind === "history" && settings?.from ? historicalRanges(settings.from, settings.to)[0] : null;
+    const job = await db.prepare(`INSERT INTO ibkr_jobs(user_id,kind,due,settings,provider,requested_from,requested_to,effective_from,effective_to)
+        VALUES(?,?,?,?,'github',?,?,?,?) ON CONFLICT DO NOTHING RETURNING id`)
         .bind(user, kind, Date.now() + maxAge, settings ? JSON.stringify(settings) : null,
-            settings?.from ?? null, settings?.to ?? null).first();
+            settings?.from ?? null, settings?.to ?? null, effective?.from ?? null, effective?.to ?? null).first();
     if (!job) return null;
     try {
         const result = await request(`${githubActions}/workflows/ibkr-sync.yml/dispatches`, {
@@ -176,7 +180,7 @@ async function failJob(db, job, message, phase) {
 }
 
 export async function githubCallback(env, request, action, fxRequest = fetch) {
-    if (!callbackReady(env) || new URL(request.url).protocol !== "https:" || !["claim", "report", "fail"].includes(action)) {
+    if (!callbackReady(env) || new URL(request.url).protocol !== "https:" || !["claim", "report", "fail", "range"].includes(action)) {
         return new Response(null, { status: 404 });
     }
     if (!request.headers.has("x-sync-signature")) return new Response(null, { status: 401 });
@@ -185,7 +189,7 @@ export async function githubCallback(env, request, action, fxRequest = fetch) {
     if (!bytes) return new Response(null, { status: 413 });
     const auth = await authenticate(env, request, action, bytes);
     if (!auth) return new Response(null, { status: 401 });
-    if (action === "claim" || action === "fail") {
+    if (action !== "report") {
         let body;
         try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
         catch { return new Response(null, { status: 400 }); }
@@ -194,7 +198,23 @@ export async function githubCallback(env, request, action, fxRequest = fetch) {
                 return new Response(null, { status: 400 });
             }
             const job = await claim(env, auth.run, { jobId: auth.job, source: body.source });
-            return job ? Response.json({ job }) : new Response(null, { status: 204 });
+            if (!job) return new Response(null, { status: 204 });
+            if (job.kind === "history" && job.requested_from) {
+                job.ranges = historicalRanges(job.requested_from, job.requested_to);
+            }
+            return Response.json({ job });
+        }
+        if (action === "range") {
+            const job = await db.prepare(`SELECT requested_from,requested_to FROM ibkr_jobs
+                WHERE id=? AND user_id=? AND workflow_run=? AND provider='github' AND kind='history'
+                AND status='waiting' AND phase='running' AND due>?`)
+                .bind(auth.job, env.IBKR_SYNC_OWNER_ID, auth.run, Date.now()).first();
+            if (!job || !historicalRanges(job.requested_from, job.requested_to)
+                .some(range => range.from === body?.from && range.to === body?.to)) return new Response(null, { status: 409 });
+            const changed = await db.prepare(`UPDATE ibkr_jobs SET effective_from=?,effective_to=?
+                WHERE id=? AND user_id=? AND workflow_run=? AND status='waiting' AND phase='running' AND due>? RETURNING id`)
+                .bind(body.from, body.to, auth.job, env.IBKR_SYNC_OWNER_ID, auth.run, Date.now()).first();
+            return new Response(null, { status: changed ? 204 : 409 });
         }
         if (!Object.hasOwn(failureMessages, body?.category)) return new Response(null, { status: 400 });
         const failed = await failJob(db, { id: auth.job, user_id: env.IBKR_SYNC_OWNER_ID, workflow_run: auth.run },
@@ -232,7 +252,8 @@ export async function githubCallback(env, request, action, fxRequest = fetch) {
     const previous = await db.prepare("SELECT * FROM ibkr_connections WHERE user_id=?").bind(job.user_id).first();
     if (report.account !== env.IBKR_SYNC_ACCOUNT_ID || (previous && previous.account_id !== report.account) ||
         (job.kind !== "connect" && !previous?.github_connected) ||
-        (job.requested_from && (report.from < job.requested_from || report.to > job.requested_to))) {
+        (job.requested_from && (report.from < (job.effective_from ?? job.requested_from) ||
+            report.to > (job.effective_to ?? job.requested_to)))) {
         await failJob(db, job, "The report account or date range did not match this job.", "importing");
         return new Response(null, { status: 422 });
     }

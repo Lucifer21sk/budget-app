@@ -11,6 +11,7 @@ import { brokerageBudget, portfolioHistory, portfolioOverview } from "../src/lib
 import { dispatchGithubJob, githubCallback, reconcileGithubJobs, recoverGithubJobs } from "../src/lib/ibkr/github.mjs";
 import { connectScreen } from "../../frontend/js/investments/settings.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { historicalRanges } from "../src/lib/ibkr/history-range.mjs";
 
 const secret = Buffer.alloc(32, 99).toString("base64");
 const token = "123456789012345";
@@ -47,6 +48,7 @@ function database() {
     sql.exec(`CREATE TABLE user(id TEXT PRIMARY KEY); INSERT INTO user VALUES ('owner'),('other');`);
     sql.exec(readFileSync(new URL("../migrations/0003_ibkr.sql", import.meta.url), "utf8"));
     sql.exec(readFileSync(new URL("../migrations/0005_ibkr_github_sync.sql", import.meta.url), "utf8"));
+    sql.exec(readFileSync(new URL("../migrations/0006_ibkr_effective_range.sql", import.meta.url), "utf8"));
     function statement(query, args = []) {
         return {
             bind: (...values) => statement(query, values),
@@ -155,6 +157,34 @@ test("GitHub report callbacks authenticate, bind jobs to the owner, and import a
     assert.equal((await invoke("report", xml(), "107", duplicate)).status, 204);
     assert.equal(status(duplicate).duplicates, 8);
     assert.equal(status(duplicate).imported, 0);
+    const weekend = { from: "2026-11-07", to: "2026-11-08" };
+    const weekendReport = `<FlexQueryResponse><FlexStatements><FlexStatement accountId="FIXTURE1" fromDate="20261106" toDate="20261109">
+        <AccountInformation currency="EUR"/><Trades/><CashTransactions>
+        <CashTransaction transactionID="901" dateTime="20261107;090000" currency="EUR" type="Deposits/Withdrawals" description="Bank Wire" amount="20"/>
+        <CashTransaction transactionID="902" dateTime="20261108;090000" currency="EUR" type="Dividends" amount="3"/>
+        </CashTransactions></FlexStatement></FlexStatements></FlexQueryResponse>`;
+    for (const [run, imports] of [["201", 2], ["202", 0]]) {
+        const job = await dispatchGithubJob(env, "owner", "history", weekend, accepted);
+        const claimed = (await (await invoke("claim", manual, run, job)).json()).job;
+        assert.deepEqual(claimed.ranges[0], { from: "2026-11-06", to: "2026-11-09" });
+        assert.equal((await invoke("range", JSON.stringify(weekend), run, job)).status, 409);
+        assert.equal((await invoke("range", JSON.stringify(claimed.ranges[1]), "999", job)).status, 409);
+        assert.equal((await invoke("range", JSON.stringify(claimed.ranges[1]), run, job)).status, 204);
+        assert.equal(status(job).requested_from, weekend.from);
+        assert.equal(status(job).effective_to, "2026-11-10");
+        assert.equal((await invoke("report", weekendReport, run, job)).status, 204);
+        assert.equal(status(job).imported_to, "2026-11-09");
+        assert.equal(status(job).imported, imports);
+        assert.equal(status(job).duplicates, 2 - imports);
+    }
+    assert.deepEqual(db.sql.prepare("SELECT date,type FROM ibkr_transactions WHERE source_id IN ('cash:901','cash:902') ORDER BY date")
+        .all().map(row => [row.date, row.type]), [["2026-11-07", "deposit"], ["2026-11-08", "dividend"]]);
+    assert.equal(db.sql.prepare("SELECT to_date FROM ibkr_coverage WHERE from_date='2026-11-06'").get().to_date, "2026-11-09");
+    const unavailable = await dispatchGithubJob(env, "owner", "history", weekend, accepted);
+    await invoke("claim", manual, "203", unavailable);
+    assert.equal((await invoke("fail", '{"category":"statement_unavailable_1003"}', "203", unavailable)).status, 204);
+    assert.match(status(unavailable).error, /IBKR 1003/);
+    assert.equal(status(unavailable).imported_from, null);
     assert.equal((await invoke("claim", schedule, "108")).status, 204);
 
     const interrupted = await dispatchGithubJob(env, "owner", "sync", null, accepted);
@@ -191,6 +221,18 @@ test("GitHub report callbacks authenticate, bind jobs to the owner, and import a
     assert.match(status(oversized).error, /650,000 bytes/);
     assert.equal(status(oversized).imported, 0);
     assert.equal((await portfolioOverview(db, "owner")).portfolio_cents, 120020);
+});
+
+test("historical ranges expand outward in UTC without dropping weekends or leap days", () => {
+    assert.deepEqual(historicalRanges("2024-02-29", "2024-02-29", "2024-03-10")[0],
+        { from: "2024-02-29", to: "2024-02-29" });
+    assert.deepEqual(historicalRanges("2024-03-02", "2024-03-02", "2024-03-10"),
+        [{ from: "2024-03-01", to: "2024-03-04" }, { from: "2024-03-01", to: "2024-03-05" },
+            { from: "2024-02-29", to: "2024-03-06" }]);
+    assert.deepEqual(historicalRanges("2024-03-02", "2024-03-03", "2024-03-03"), []);
+    assert.deepEqual(historicalRanges("2023-02-29", "2023-03-01", "2024-03-10"), []);
+    assert.deepEqual(historicalRanges("2024-01-01", "2024-12-30", "2025-01-10"),
+        [{ from: "2024-01-01", to: "2024-12-30" }]);
 });
 
 test("Activity Flex valuation wire shape and safe validation categories", () => {

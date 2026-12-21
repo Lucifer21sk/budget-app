@@ -68,16 +68,36 @@ class RunnerTest(unittest.TestCase):
         return result, [event["category"] for event in events], requests
 
     def test_historical_retrieval_and_upload(self):
-        claim = b'{"job":{"id":12,"kind":"history","requested_from":"2026-01-01","requested_to":"2026-01-07"}}'
+        claim = b'{"job":{"id":12,"kind":"history","requested_from":"2026-01-01","requested_to":"2026-01-07","ranges":[{"from":"2026-01-01","to":"2026-01-07"}]}}'
         result, categories, requests = self.run_fixture([
-            (200, claim), (200, GENERATED), (200, PENDING), (200, REPORT), (500, b""), (204, b"")
+            (200, claim), (204, b""), (200, GENERATED), (200, PENDING), (200, REPORT), (500, b""), (204, b"")
         ])
         self.assertEqual(result, 0)
         self.assertEqual(categories, ["report_requested", "report_pending", "report_retrieved", "report_imported"])
-        self.assertIn("fd=20260101&td=20260107", requests[1][2])
-        self.assertTrue(all(call[0] == "ndcdyn.interactivebrokers.com" for call in requests[1:4]))
+        self.assertIn("fd=20260101&td=20260107", requests[2][2])
+        self.assertTrue(all(call[0] == "ndcdyn.interactivebrokers.com" for call in requests[2:5]))
         self.assertTrue(all(call[4] == REPORT and call[2].endswith("/report") for call in requests[-2:]))
         self.assertNotEqual(requests[-2][3]["X-Sync-Nonce"], requests[-1][3]["X-Sync-Nonce"])
+
+    def test_holiday_unavailable_retries_expanded_boundaries_and_stops(self):
+        ranges = [{"from": "2026-07-02", "to": "2026-07-03"}, {"from": "2026-07-02", "to": "2026-07-06"},
+                  {"from": "2026-07-01", "to": "2026-07-07"}]
+        claim = json.dumps({"job": {"id": 20, "kind": "history", "requested_from": "2026-07-02", "ranges": ranges}}).encode()
+        unavailable = b"<FlexStatementResponse><Status>Fail</Status><ErrorCode>1003</ErrorCode></FlexStatementResponse>"
+        result, categories, requests = self.run_fixture([
+            (200, claim), (204, b""), (200, unavailable), (204, b""), (200, GENERATED), (200, unavailable),
+            (204, b""), (200, GENERATED), (200, REPORT), (204, b"")
+        ])
+        self.assertEqual(result, 0)
+        self.assertEqual(categories.count("ibkr_error"), 2)
+        self.assertEqual([json.loads(call[4]) for call in requests if call[2].endswith("/range")], ranges)
+        self.assertIn("fd=20260701&td=20260707", requests[-3][2])
+        result, categories, requests = self.run_fixture([
+            (200, claim), *([(204, b""), (200, unavailable)] * 3), (204, b"")
+        ])
+        self.assertEqual(result, 1)
+        self.assertEqual(categories[-1], "statement_unavailable_1003")
+        self.assertEqual(json.loads(requests[-1][4]), {"category": "statement_unavailable_1003"})
 
     def test_redirect_and_expired_token_report_failures(self):
         claim = b'{"job":{"id":13,"kind":"sync"}}'

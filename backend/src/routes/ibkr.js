@@ -5,6 +5,7 @@ import { encryptToken } from "../lib/ibkr/credentials.mjs";
 import { advanceJob, enqueue, nextSync } from "../lib/ibkr/sync.mjs";
 import { portfolioHistory, portfolioOverview } from "../lib/ibkr/portfolio.mjs";
 import { dispatchGithubJob, githubOwner, githubReady, githubSelected } from "../lib/ibkr/github.mjs";
+import { historicalRanges } from "../lib/ibkr/history-range.mjs";
 
 const ibkr = new Hono();
 ibkr.use("*", requireAuth);
@@ -13,7 +14,8 @@ ibkr.use("*", async (c, next) => {
     await next();
 });
 
-const jobFields = "id,kind,status,due,started_at,completed_at,report_date,imported,updated,duplicates,error,provider,trigger_source,phase,workflow_run,requested_from,requested_to";
+const jobFields = `id,kind,status,due,started_at,completed_at,report_date,imported,updated,duplicates,error,
+    provider,trigger_source,phase,workflow_run,requested_from,requested_to,effective_from,effective_to,imported_from,imported_to`;
 const active = "status IN ('queued','waiting')";
 const types = ["deposit","withdrawal","buy","sell","dividend","tax","commission","fee","conversion",
     "reinvestment","corporate","other","internal","transfer_unclassified"];
@@ -204,7 +206,12 @@ ibkr.post("/sync", async c => {
         .bind(user).first();
     if (!connection?.connected) return c.json({ error: "Connect an IBKR account first." }, 409);
     const history = Boolean(from || body.history === true);
-    if (github) return queueGithub(c, history ? "history" : "sync", from ? { from, to } : null);
+    if (github) {
+        if (from && !historicalRanges(from, to).length) {
+            return c.json({ error: "The weekday-adjusted range exceeds 365 days or ends in the future. Split long ranges or wait for the next weekday to include the weekend." }, 400);
+        }
+        return queueGithub(c, history ? "history" : "sync", from ? { from, to } : null);
+    }
     const job = await enqueue(c.env.DB, user, history ? "history" : "sync", from ? { from, to } : null);
     if (!job) return c.json({ error: "A synchronization is already running." }, 409);
     return c.json({ job: await publicJob(c.env.DB, user, job.id) }, 202);

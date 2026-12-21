@@ -97,6 +97,8 @@ def request(operation, token, query, date_range=None):
                 code if code in DOCUMENTED_CODES else "unknown")
             if pending:
                 return "pending", None
+            if code == "1003":
+                return "statement_unavailable_1003", None
             if code == "1012":
                 return "token_expired", None
             if code in {"1011", "1013", "1014", "1015"}:
@@ -150,48 +152,73 @@ def callback(action, key, run, job, payload):
         connection.close()
 
 
+def retrieve_report(token, query, date_range):
+    result, reference = request("SendRequest", token, query, date_range)
+    if result != "success":
+        return result, None
+    started = time.monotonic()
+    for _ in range(POLL_ATTEMPTS):
+        time.sleep(POLL_INTERVAL_SECONDS)
+        result, report = request("GetStatement", token, reference)
+        if result != "pending":
+            return result, report
+    log("GetStatement", started, "polling_exhausted")
+    return "failed", None
+
+
+def upload_report(key, run, job_id, report):
+    started = time.monotonic()
+    # Retry a lost upload response once with a fresh nonce and identical bytes.
+    for attempt in range(2):
+        try:
+            status, _ = callback("report", key, run, job_id, report)
+        except (OSError, http.client.HTTPException):
+            status = None
+        if status == 204:
+            log("Import", started, "report_imported", status)
+            return None
+        if status == 422:
+            log("Import", started, "report_rejected", status)
+            return "worker_rejected_report"
+        if status is not None and status < 500:
+            break
+        if attempt == 0:
+            time.sleep(2)
+    log("Import", started, "upload_failed", status)
+    return "upload_failed"
+
+
 def synchronize(key, run, job):
     token = os.environ.get("IBKR_FLEX_TOKEN", "")
     history = job["kind"] == "history"
     query = os.environ.get("IBKR_HISTORICAL_QUERY_ID" if history else "IBKR_VALUATION_QUERY_ID", "")
     if not re.fullmatch(r"[0-9]{1,64}", token) or not re.fullmatch(r"[0-9]{1,32}", query):
         return "missing_secrets"
-    date_range = None
-    if history and job.get("requested_from"):
-        date_range = tuple(job[field].replace("-", "") for field in ("requested_from", "requested_to"))
-    result, reference = request("SendRequest", token, query, date_range)
-    if result != "success":
-        return result if result != "failed" else "retrieval_failed"
 
-    started = time.monotonic()
-    for _ in range(POLL_ATTEMPTS):
-        time.sleep(POLL_INTERVAL_SECONDS)
-        result, report = request("GetStatement", token, reference)
+    job_id = str(job["id"])
+    ranges = job.get("ranges", [])[:3] if history and job.get("requested_from") else [None]
+    if not ranges:
+        return "history_range_unavailable"
+    for attempt, candidate in enumerate(ranges):
+        date_range = None
+        if candidate:
+            started = time.monotonic()
+            payload = json.dumps(candidate).encode("ascii")
+            status, _ = callback("range", key, run, job_id, payload)
+            if status != 204:
+                log("HistoricalRange", started, "range_not_recorded", status)
+                return "history_range_unavailable"
+            date_range = tuple(candidate[field].replace("-", "") for field in ("from", "to"))
+        if attempt:
+            time.sleep(POLL_INTERVAL_SECONDS)
+        result, report = retrieve_report(token, query, date_range)
         if result == "success":
-            # Retry a lost upload response once with a fresh nonce and identical bytes.
-            for attempt in range(2):
-                try:
-                    status, _ = callback("report", key, run, str(job["id"]), report)
-                except (OSError, http.client.HTTPException):
-                    status = None
-                if status == 204:
-                    log("Import", started, "report_imported", status)
-                    return None
-                if status == 422:
-                    # The Worker has stored a definitive rejection. Do not retry
-                    # the XML or send a redundant failure callback for this job.
-                    log("Import", started, "report_rejected", status)
-                    return "worker_rejected_report"
-                if status is not None and status < 500:
-                    break
-                if attempt == 0:
-                    time.sleep(2)
-            log("Import", started, "upload_failed", status)
-            return "upload_failed"
-        if result != "pending":
-            return result if result != "failed" else "retrieval_failed"
-    log("GetStatement", started, "polling_exhausted")
-    return "retrieval_failed"
+            return upload_report(key, run, job_id, report)
+        if result != "statement_unavailable_1003" or not candidate:
+            if result == "failed" or (result == "statement_unavailable_1003" and not history):
+                return "retrieval_failed"
+            return result
+    return "statement_unavailable_1003"
 
 
 def report_failure(key, run, job, error):

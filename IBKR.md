@@ -293,6 +293,53 @@ application usage. No paid services are required or enabled.
   failures. Rotating the GitHub dispatch token does not affect incoming
   callback authentication.
 
+### Historical dates, weekends, and IBKR 1003
+
+The GitHub backfill form accepts calendar dates. For an explicit range, the
+Worker keeps the selected dates and expands a Saturday/Sunday start back to
+Friday and a Saturday/Sunday end forward to Monday. A single weekend day
+therefore requests Friday–Monday, not an empty range. This preserves the
+opportunity to import weekend cash transactions, deposits, dividends and
+other activity. The job shows the selected dates and the planned or last
+attempted IBKR range. If Monday is still in the future, wait for that weekday
+and its statement; the app does not silently drop the weekend. Split long
+ranges if the outward adjustment would exceed 365 calendar days.
+
+IBKR documents [1003 as “Statement is not available”](https://ibkrguides.com/adminportal/performanceandstatements/flex3error.htm),
+not as a holiday indicator. The app does not guess the account's statement
+calendar from an exchange holiday calendar. For an explicit range, the
+runner handles 1003 from either Flex operation by trying up to two
+outward alternatives: first move the end one weekday later, then broaden
+the start and try a later eligible end. All alternatives stay within the
+365-day limit and never include future dates. The signed runner records the
+effective dates before each request. When attempts are exhausted, the job
+reports IBKR 1003 and recommends checking statement availability in Client
+Portal. A range left blank uses the saved historical template; there are
+no date overrides or automatic fallback ranges in that case. Daily
+valuation sync does not use this logic.
+
+Coverage and the job's **Returned** range record only the dates that IBKR
+actually returned and the Worker imported. The UI flags a returned range
+that does not contain the full selection. Wider attempted dates are not covered.
+If returned dates do not include the full selected window, inspect the
+coverage list and retry the missing dates when available. Neighboring
+backfills may overlap; duplicate detection and corrections still use
+the existing broker transaction IDs.
+
+This feature adds nullable columns in `0006_ibkr_effective_range.sql`.
+Existing jobs keep their selected dates and show no effective range if none
+was stored. Before rollout, let any running historical jobs finish. From
+the backend directory, review pending migrations and apply them before the
+Worker build that reads the new columns:
+
+```sh
+npx wrangler d1 migrations list budget-app-production --env production --remote
+npx wrangler d1 migrations apply budget-app-production --env production --remote
+```
+
+Deploy the Worker and workflow from the same revision before starting new
+historical jobs. No credential changes are needed.
+
 ### Report rejected with HTTP 422
 
 The Investments job shows a fixed code and an instruction, and the Worker

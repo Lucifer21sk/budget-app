@@ -116,6 +116,12 @@ export async function saveImport(db, job, report, fxRows, config, previous) {
             UPDATE ibkr_connections SET last_success=? WHERE user_id=? AND EXISTS (${guard})
         `).bind(now, job.user_id, ...args));
     }
+    if (job.provider === "github" && job.kind === "history" && job.requested_from) {
+        statements.push(db.prepare(`
+            UPDATE ibkr_jobs SET imported_from=?,imported_to=?
+            WHERE id=? AND user_id=? AND lease_id=? AND ${active}
+        `).bind(report.from, report.to, ...args));
+    }
     statements.push(db.prepare(`
         UPDATE ibkr_jobs SET status='success',completed_at=?,report_date=?,lease_id=NULL,reference_code=NULL,
             token_cipher=NULL,settings=NULL,error=NULL,phase=NULL

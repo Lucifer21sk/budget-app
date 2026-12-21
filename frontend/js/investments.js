@@ -117,6 +117,7 @@ export function renderInvestmentsPage(host) {
               <div><dt>Last successful import</dt><dd>${escape(stamp(connection?.last_success))}</dd></div>
               <div><dt>Latest valuation</dt><dd>${state?.portfolio?.valuation_date ? dateLabel(state.portfolio.valuation_date) : "—"}</dd></div>
               <div><dt>Latest report</dt><dd>${latestReport ? dateLabel(latestReport) : "—"}</dd></div>
+              ${latest?.effective_from ? `<div><dt>IBKR request range</dt><dd>${dateLabel(latest.effective_from)}–${dateLabel(latest.effective_to)}</dd></div>` : ""}
               <div><dt>Automatic sync</dt><dd>${connection?.connected && connection.auto_sync ? "On" : "Off"}</dd></div>
               ${connection?.connected && connection.auto_sync ? `<div><dt>Next expected sync</dt><dd>${escape(stamp(connection.next_sync))}</dd></div>` : ""}
               <div><dt>Token expiry</dt><dd>${expiry}</dd></div>
@@ -129,7 +130,11 @@ export function renderInvestmentsPage(host) {
                 ${escape(job.kind)} · ${escape(jobStatus(job))} · ${escape(job.trigger_source ?? "manual")} · ${escape(stamp(job.started_at))}–${escape(stamp(job.completed_at))} ·
                 ${job.imported} imported, ${job.updated} updated, ${job.duplicates} duplicates
                 ${job.report_date ? ` · Report ${dateLabel(job.report_date)}` : ""}
-                ${job.requested_from ? ` · ${dateLabel(job.requested_from)}–${dateLabel(job.requested_to)}` : ""}
+                ${job.requested_from ? ` · Selected ${dateLabel(job.requested_from)}–${dateLabel(job.requested_to)}` : ""}
+                ${job.effective_from ? ` · IBKR range ${dateLabel(job.effective_from)}–${dateLabel(job.effective_to)}` : ""}
+                ${job.imported_from ? ` · Returned ${dateLabel(job.imported_from)}–${dateLabel(job.imported_to)}` : ""}
+                ${job.imported_from && (job.imported_from > job.requested_from || job.imported_to < job.requested_to)
+                    ? " · IBKR returned only part of the selected range" : ""}
                 ${/^[1-9]\d{0,19}$/.test(job.workflow_run ?? "") ? ` · <a href="https://github.com/Lucifer21sk/budget-app/actions/runs/${job.workflow_run}" target="_blank" rel="noopener noreferrer">Workflow run</a>` : ""}
                 ${job.error ? ` · ${escape(job.error)}` : ""}</li>`).join("")}</ul></details>` : ""}`;
         const setup = q("[data-setup]");
