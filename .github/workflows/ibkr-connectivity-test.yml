@@ -1,0 +1,161 @@
+name: IBKR Flex connectivity test
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ibkr-flex-connectivity-test
+  cancel-in-progress: false
+
+jobs:
+  connectivity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Test authenticated Flex generation and retrieval
+        shell: bash
+        env:
+          IBKR_FLEX_TOKEN: ${{ secrets.IBKR_FLEX_TOKEN }}
+          IBKR_VALUATION_QUERY_ID: ${{ secrets.IBKR_VALUATION_QUERY_ID }}
+        run: |
+          python3 -I - <<'PY'
+          import http.client
+          import json
+          import os
+          import re
+          import socket
+          import ssl
+          import sys
+          import time
+          import urllib.parse
+          import xml.etree.ElementTree as ET
+
+          HOST = "ndcdyn.interactivebrokers.com"
+          BASE_PATH = "/AccountManagement/FlexWebService/"
+          POLL_ATTEMPTS = 8
+          POLL_INTERVAL_SECONDS = 7
+          MAX_XML_BYTES = 5 * 1024 * 1024
+          DOCUMENTED_CODES = {"1001", *(str(code) for code in range(1003, 1022))}
+          # Only retry documented generation/pacing conditions on retrieval.
+          PENDING_CODES = {"1018", "1019", "1021"}
+          USER_AGENT = f"BudgetApp-ConnectivityTest/1.0 (Python/{sys.version_info.major}.{sys.version_info.minor}; GitHub Actions)"
+
+
+          class NoDoctype(ET.TreeBuilder):
+              def doctype(self, name, pubid, system):
+                  raise ET.ParseError("DOCTYPE is not allowed")
+
+
+          def log(operation, started, category, http_status=None, xml_status=None, error_code=None):
+              print(json.dumps({
+                  "operation": operation,
+                  "http_status": http_status,
+                  "elapsed_ms": round((time.monotonic() - started) * 1000),
+                  "xml_status": xml_status,
+                  "ibkr_error_code": error_code,
+                  "category": category,
+              }), flush=True)
+
+
+          def request(operation, token, query):
+              started = time.monotonic()
+              status = None
+              try:
+                  # Direct HTTPS: no proxy environment, redirect handler or HTTP debug output.
+                  params = urllib.parse.urlencode({"t": token, "q": query, "v": "3"})
+                  connection = http.client.HTTPSConnection(HOST, timeout=15, context=ssl.create_default_context())
+                  try:
+                      connection.request("GET", BASE_PATH + operation + "?" + params, headers={
+                          "User-Agent": USER_AGENT,
+                          "Accept": "application/xml, text/xml",
+                          "Cache-Control": "no-cache, no-store",
+                      })
+                      with connection.getresponse() as response:
+                          status = response.status
+                          if status in {301, 302, 303, 307, 308}:
+                              log(operation, started, "redirect_blocked", status)
+                              return "failed", None
+                          if status != 200:
+                              log(operation, started, "http_error", status)
+                              return "failed", None
+                          body = response.read(MAX_XML_BYTES + 1)
+                  finally:
+                      connection.close()
+
+                  if len(body) > MAX_XML_BYTES:
+                      log(operation, started, "response_too_large", status)
+                      return "failed", None
+
+                  root = ET.fromstring(body, parser=ET.XMLParser(target=NoDoctype()))
+                  if operation == "GetStatement" and root.tag == "FlexQueryResponse":
+                      if root.find("./FlexStatements/FlexStatement") is not None:
+                          log(operation, started, "report_retrieved", status)
+                          return "success", None
+                      log(operation, started, "invalid_flex_report", status)
+                      return "failed", None
+                  if root.tag != "FlexStatementResponse":
+                      log(operation, started, "unexpected_xml", status)
+                      return "failed", None
+
+                  xml_status = root.findtext("Status", "").strip()
+                  xml_status = xml_status if xml_status in {"Success", "Fail", "Warn"} else "unknown"
+                  code = root.findtext("ErrorCode", "").strip()
+                  if code:
+                      pending = operation == "GetStatement" and code in PENDING_CODES
+                      log(operation, started, "report_pending" if pending else "ibkr_error", status, xml_status,
+                          code if code in DOCUMENTED_CODES else "unknown")
+                      return ("pending" if pending else "failed"), None
+
+                  reference = root.findtext("ReferenceCode", "").strip()
+                  if operation == "SendRequest" and xml_status == "Success" and re.fullmatch(r"[0-9]{1,32}", reference):
+                      log(operation, started, "report_requested", status, xml_status)
+                      return "success", reference
+                  log(operation, started, "unexpected_xml", status, xml_status)
+                  return "failed", None
+              except TimeoutError:
+                  category = "timeout"
+              except socket.gaierror:
+                  category = "dns_failure"
+              except ssl.SSLError:
+                  category = "tls_failure"
+              except (OSError, http.client.HTTPException):
+                  category = "network_failure"
+              except ET.ParseError:
+                  category = "invalid_xml"
+              except Exception:
+                  category = "unexpected_error"
+              log(operation, started, category, status)
+              return "failed", None
+
+
+          def main():
+              started = time.monotonic()
+              token = os.environ.get("IBKR_FLEX_TOKEN", "")
+              query = os.environ.get("IBKR_VALUATION_QUERY_ID", "")
+              if not re.fullmatch(r"[0-9]{1,64}", token) or not re.fullmatch(r"[0-9]{1,32}", query):
+                  log("SendRequest", started, "missing_or_invalid_secrets")
+                  return 1
+              result, reference = request("SendRequest", token, query)
+              if result != "success":
+                  return 1
+
+              started = time.monotonic()
+              for _ in range(POLL_ATTEMPTS):
+                  time.sleep(POLL_INTERVAL_SECONDS)
+                  result, _ = request("GetStatement", token, reference)
+                  if result != "pending":
+                      return 0 if result == "success" else 1
+              log("GetStatement", started, "polling_exhausted")
+              return 1
+
+
+          if __name__ == "__main__":
+              try:
+                  exit_code = main()
+              except Exception:
+                  log("Workflow", time.monotonic(), "unexpected_error")
+                  exit_code = 1
+              sys.exit(exit_code)
+          PY
