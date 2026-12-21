@@ -12,16 +12,17 @@ const failureMessages = {
     missing_secrets: "GitHub Actions is missing IBKR credentials.",
     token_expired: "The IBKR Flex token has expired. Update the GitHub secret.",
     credentials_rejected: "IBKR rejected the Flex credentials or query.",
-    report_too_large: "The report is too large. Request a smaller historical range.",
+    report_too_large: "The report exceeds 650,000 bytes. Shorten the valuation query in IBKR Client Portal, or choose a smaller historical range.",
     retrieval_failed: "GitHub Actions could not retrieve a valid IBKR report.",
     upload_failed: "GitHub Actions could not upload the report."
 };
 
 export const githubSelected = env => env.IBKR_SYNC_PROVIDER === "github";
 export const githubOwner = (env, user) => githubSelected(env) && Boolean(user) && user === env.IBKR_SYNC_OWNER_ID;
-export const githubReady = env => githubSelected(env) && /^[\w-]{1,128}$/.test(env.IBKR_SYNC_OWNER_ID ?? "") &&
+const callbackReady = env => githubSelected(env) && /^[\w-]{1,128}$/.test(env.IBKR_SYNC_OWNER_ID ?? "") &&
     /^[A-Z0-9]{2,32}$/.test(env.IBKR_SYNC_ACCOUNT_ID ?? "") &&
-    /^[0-9a-f]{64}$/.test(env.IBKR_SYNC_SECRET ?? "") && Boolean(env.IBKR_GITHUB_DISPATCH_TOKEN);
+    /^[0-9a-f]{64}$/.test(env.IBKR_SYNC_SECRET ?? "");
+export const githubReady = env => callbackReady(env) && Boolean(env.IBKR_GITHUB_DISPATCH_TOKEN);
 
 function githubHeaders(env) {
     return { Authorization: `Bearer ${env.IBKR_GITHUB_DISPATCH_TOKEN}`, Accept: "application/vnd.github+json",
@@ -168,13 +169,14 @@ async function authenticate(env, request, action, bytes) {
 }
 
 async function failJob(db, job, message, phase) {
-    await db.prepare(`UPDATE ibkr_jobs SET status='failed',completed_at=CURRENT_TIMESTAMP,
-        phase=NULL,lease_id=NULL,settings=NULL,error=? WHERE id=? AND user_id=? AND workflow_run=? AND phase=? AND status='waiting'`)
-        .bind(message, job.id, job.user_id, job.workflow_run, phase).run();
+    return db.prepare(`UPDATE ibkr_jobs SET status='failed',completed_at=CURRENT_TIMESTAMP,
+        phase=NULL,lease_id=NULL,settings=NULL,error=? WHERE id=? AND user_id=? AND workflow_run=?
+        AND provider='github' AND phase=? AND status='waiting' RETURNING id`)
+        .bind(message, job.id, job.user_id, job.workflow_run, phase).first();
 }
 
 export async function githubCallback(env, request, action, fxRequest = fetch) {
-    if (!githubReady(env) || new URL(request.url).protocol !== "https:" || !["claim", "report", "fail"].includes(action)) {
+    if (!callbackReady(env) || new URL(request.url).protocol !== "https:" || !["claim", "report", "fail"].includes(action)) {
         return new Response(null, { status: 404 });
     }
     if (!request.headers.has("x-sync-signature")) return new Response(null, { status: 401 });
@@ -195,9 +197,14 @@ export async function githubCallback(env, request, action, fxRequest = fetch) {
             return job ? Response.json({ job }) : new Response(null, { status: 204 });
         }
         if (!Object.hasOwn(failureMessages, body?.category)) return new Response(null, { status: 400 });
-        await failJob(db, { id: auth.job, user_id: env.IBKR_SYNC_OWNER_ID, workflow_run: auth.run },
+        const failed = await failJob(db, { id: auth.job, user_id: env.IBKR_SYNC_OWNER_ID, workflow_run: auth.run },
             failureMessages[body.category], "running");
-        return new Response(null, { status: 204 });
+        if (failed) return new Response(null, { status: 204 });
+        // A retry after a lost response may confirm the already recorded failure.
+        const recorded = await db.prepare(`SELECT id FROM ibkr_jobs WHERE id=? AND user_id=? AND workflow_run=?
+            AND provider='github' AND status='failed' AND error=?`)
+            .bind(auth.job, env.IBKR_SYNC_OWNER_ID, auth.run, failureMessages[body.category]).first();
+        return new Response(null, { status: recorded ? 204 : 409 });
     }
 
     const lease = crypto.randomUUID();

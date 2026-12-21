@@ -59,7 +59,13 @@ class RunnerTest(unittest.TestCase):
             result = scripted["main"]()
         for secret in (TOKEN, QUERY, REFERENCE, "private-fixture", "untrusted.invalid", SECRETS["IBKR_SYNC_SECRET"]):
             self.assertNotIn(secret, logs.getvalue())
-        return result, [json.loads(line)["category"] for line in logs.getvalue().splitlines()], requests
+        events = [json.loads(line) for line in logs.getvalue().splitlines()]
+        for event in events:
+            if event["category"] == "response_too_large":
+                self.assertEqual(event["response_limit_bytes"], 650_000)
+                self.assertEqual(event["response_bytes_at_least"], 650_001)
+                self.assertNotIn("response_bytes", event)
+        return result, [event["category"] for event in events], requests
 
     def test_historical_retrieval_and_upload(self):
         claim = b'{"job":{"id":12,"kind":"history","requested_from":"2026-01-01","requested_to":"2026-01-07"}}'
@@ -86,6 +92,24 @@ class RunnerTest(unittest.TestCase):
     def test_unclaimed_schedule_does_not_contact_ibkr(self):
         result, categories, requests = self.run_fixture([(204, b"")], {**SECRETS, "GITHUB_EVENT_NAME": "schedule"})
         self.assertEqual((result, categories, len(requests)), (0, ["no_job"], 1))
+
+    def test_oversized_response_retries_failure_callback_without_uploading_xml(self):
+        claim = b'{"job":{"id":14,"kind":"connect"}}'
+        result, categories, requests = self.run_fixture([
+            (200, claim), (200, GENERATED), (200, b"x" * 650_100), (404, b""), (204, b"")
+        ])
+        self.assertEqual(result, 1)
+        self.assertEqual(categories, ["report_requested", "response_too_large",
+                                      "failure_callback_unavailable", "report_too_large"])
+        self.assertTrue(all(call[2].endswith("/fail") for call in requests[-2:]))
+        self.assertTrue(all(json.loads(call[4]) == {"category": "report_too_large"} for call in requests[-2:]))
+        self.assertNotEqual(requests[-2][3]["X-Sync-Nonce"], requests[-1][3]["X-Sync-Nonce"])
+        self.assertFalse(any(call[2].endswith("/report") for call in requests))
+
+    def test_failure_auth_rejection_is_not_retried(self):
+        claim = b'{"job":{"id":15,"kind":"connect"}}'
+        result, categories, requests = self.run_fixture([(200, claim), (403, b""), (401, b"")])
+        self.assertEqual((result, categories, len(requests)), (1, ["http_error", "failure_callback_auth_rejected"], 3))
 
 
 if __name__ == "__main__":

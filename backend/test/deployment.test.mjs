@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -116,6 +117,26 @@ test("isolated production-mode Worker serves assets and permits exactly one priv
     assert.equal(claims.find(response => response.status === 201).headers.get("set-cookie"), null);
     const { DB } = await worker.getEnv();
     assert.equal((await DB.prepare("SELECT COUNT(*) AS count FROM user").first()).count, 1);
+    await DB.prepare(`INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt)
+        VALUES(?,?,?,0,1,1)`).bind(bootstrapSecrets.IBKR_SYNC_OWNER_ID, "Service fixture", "fixture@example.test").run();
+    const syncJob = await DB.prepare(`INSERT INTO ibkr_jobs(user_id,kind,provider,status,phase,workflow_run,due)
+        VALUES(?,'connect','github','waiting','running','123',?) RETURNING id`)
+        .bind(bootstrapSecrets.IBKR_SYNC_OWNER_ID, Date.now() + 60_000).first();
+    const failure = JSON.stringify({ category: "report_too_large" });
+    const time = String(Date.now());
+    const nonce = randomBytes(16).toString("hex");
+    const digest = createHash("sha256").update(failure).digest("hex");
+    const signature = createHmac("sha256", Buffer.from(bootstrapSecrets.IBKR_SYNC_SECRET, "hex"))
+        .update(["ibkr-sync-v1", "fail", time, nonce, "123", syncJob.id, digest].join("\n")).digest("hex");
+    const failedCallback = await request("/api/service/ibkr/fail", { method: "POST", body: failure, headers: {
+        "content-type": "application/json", "x-sync-time": time, "x-sync-nonce": nonce,
+        "x-sync-run": "123", "x-sync-job": String(syncJob.id), "x-sync-signature": signature
+    } });
+    assert.equal(failedCallback.status, 204);
+    const failedJob = await DB.prepare("SELECT status, error, imported FROM ibkr_jobs WHERE id=?").bind(syncJob.id).first();
+    assert.equal(failedJob.status, "failed");
+    assert.match(failedJob.error, /650,000 bytes/);
+    assert.equal(failedJob.imported, 0);
 
     const credentials = { email: user.email, password: user.password };
     assert.equal((await post("/api/auth/sign-in/email", credentials, { Origin: "https://other.invalid" })).status, 403);

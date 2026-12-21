@@ -171,6 +171,20 @@ test("GitHub report callbacks authenticate, bind jobs to the owner, and import a
         return Response.json({ status: "completed", conclusion: "cancelled" });
     }, Date.now() + 6 * 60_000);
     assert.match(status(tracked).error, /without a completed import/);
+    const oversized = await dispatchGithubJob(env, "owner", "sync", null, accepted);
+    await invoke("claim", manual, "112", oversized);
+    const sizeFailure = '{"category":"report_too_large"}';
+    assert.equal((await invoke("fail", sizeFailure, "999", oversized)).status, 409);
+    assert.equal(status(oversized).status, "waiting");
+    // Missing dispatch credentials must not prevent a signed runner from completing its existing job.
+    const callbackEnv = { ...env, IBKR_GITHUB_DISPATCH_TOKEN: undefined };
+    const first = signed("fail", sizeFailure, "112", oversized);
+    assert.equal((await githubCallback(callbackEnv, first.clone(), "fail", fx)).status, 204);
+    assert.equal((await githubCallback(callbackEnv, first, "fail", fx)).status, 401);
+    assert.equal((await githubCallback(callbackEnv, signed("fail", sizeFailure, "112", oversized), "fail", fx)).status, 204);
+    assert.equal(status(oversized).status, "failed");
+    assert.match(status(oversized).error, /650,000 bytes/);
+    assert.equal(status(oversized).imported, 0);
     assert.equal((await portfolioOverview(db, "owner")).portfolio_cents, 120020);
 });
 
