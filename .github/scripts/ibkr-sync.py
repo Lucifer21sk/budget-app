@@ -29,15 +29,20 @@ class NoDoctype(ET.TreeBuilder):
         raise ET.ParseError("DOCTYPE is not allowed")
 
 
-def log(operation, started, category, http_status=None, xml_status=None, error_code=None):
-    print(json.dumps({
+def log(operation, started, category, http_status=None, xml_status=None, error_code=None, *, size=None):
+    event = {
         "operation": operation,
         "http_status": http_status,
         "elapsed_ms": round((time.monotonic() - started) * 1000),
         "xml_status": xml_status,
         "ibkr_error_code": error_code,
         "category": category,
-    }), flush=True)
+    }
+    if size is not None:
+        event["response_limit_bytes"] = MAX_XML_BYTES
+        field = "response_bytes_at_least" if size > MAX_XML_BYTES else "response_bytes"
+        event[field] = size
+    print(json.dumps(event), flush=True)
 
 
 def request(operation, token, query, date_range=None):
@@ -69,13 +74,13 @@ def request(operation, token, query, date_range=None):
             connection.close()
 
         if len(body) > MAX_XML_BYTES:
-            log(operation, started, "response_too_large", status)
+            log(operation, started, "response_too_large", status, size=len(body))
             return "report_too_large", None
 
         root = ET.fromstring(body, parser=ET.XMLParser(target=NoDoctype()))
         if operation == "GetStatement" and root.tag == "FlexQueryResponse":
             if root.find("./FlexStatements/FlexStatement") is not None:
-                log(operation, started, "report_retrieved", status)
+                log(operation, started, "report_retrieved", status, size=len(body))
                 return "success", body
             log(operation, started, "invalid_flex_report", status)
             return "failed", None
@@ -184,6 +189,29 @@ def synchronize(key, run, job):
     return "retrieval_failed"
 
 
+def report_failure(key, run, job, error):
+    started = time.monotonic()
+    payload = json.dumps({"category": error}).encode("ascii")
+    for attempt in range(3):
+        try:
+            status, _ = callback("fail", key, run, job, payload)
+        except (OSError, http.client.HTTPException):
+            status = None
+        if status == 204:
+            log("FailureCallback", started, error, status)
+            return
+        category = {
+            401: "failure_callback_auth_rejected",
+            404: "failure_callback_unavailable",
+            409: "failure_callback_job_conflict",
+        }.get(status, "failure_callback_not_confirmed")
+        log("FailureCallback", started, category, status)
+        retryable = status is None or status in {404, 429} or status >= 500
+        if not retryable or attempt == 2:
+            return
+        time.sleep(2 * (attempt + 1))
+
+
 def main():
     started = time.monotonic()
     secret = os.environ.get("IBKR_SYNC_SECRET", "")
@@ -208,8 +236,7 @@ def main():
         error = "retrieval_failed"
     if error is None:
         return 0
-    status, _ = callback("fail", key, run, str(job["id"]), json.dumps({"category": error}).encode("ascii"))
-    log("Import", started, error, status)
+    report_failure(key, run, str(job["id"]), error)
     return 1
 
 

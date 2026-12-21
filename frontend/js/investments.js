@@ -278,7 +278,8 @@ export function renderInvestmentsPage(host) {
             const input = new FormData(form);
             try {
                 await start("/connection", { ...connectionData(input), test:event.submitter?.value === "test" });
-                form.elements.token.value = "";
+                const tokenField = form.elements.namedItem("token");
+                if (tokenField instanceof HTMLInputElement) tokenField.value = "";
                 form.querySelector("[role=alert]").textContent = "";
             } catch (error) {
                 form.querySelector("[role=alert]").textContent = error.message;

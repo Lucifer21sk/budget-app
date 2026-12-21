@@ -253,6 +253,46 @@ The byte cap does not guarantee that large or complex reports fit the CPU
 limit. Use shorter ranges if an import exhausts resources and monitor other
 application usage. No paid services are required or enabled.
 
+### Oversized reports and failure callbacks
+
+- The connectivity diagnostic allows **5 MiB (5,242,880 bytes)** because
+  it only tests retrieval. The production runner and the Worker upload
+  each cap XML at **650,000 bytes**. The parser also caps XML at 650,000
+  JavaScript string units and 8,000 nodes, and rejects deeply nested XML.
+  The importer caps each normalized JSON batch at **700,000 UTF-8 bytes**.
+  These limits remain unchanged: the Worker still has to buffer, authenticate,
+  parse, and normalize the report under its Free CPU and memory budgets.
+- `report_retrieved` includes the response byte count. `response_too_large`
+  logs the limit and the number of bytes read as a lower bound, usually
+  650,001, not the full report size. No XML is uploaded when this happens.
+- For routine sync, edit the existing valuation Flex template in IBKR Client
+  Portal (no secret change if the query ID stays the same). Start with **Last
+  7 Calendar Days** instead of 30, or shorten further if needed while retaining
+  the required valuation, cash, positions, and transaction sections. Keep
+  enough overlap for expected delays and corrections. Check **Imported
+  periods and coverage** after the change; use historical backfill for any
+  days missed during an outage or before the shorter window.
+- For history, use explicit consecutive ranges (for example 1–7 and 8–14),
+  and reduce only the windows that fail, down to one day if needed. The
+  existing importer deduplicates overlapping records and records real coverage
+  and valuation dates. IBKR supports paired [date overrides](https://www.interactivebrokers.com/docs/web-api/flex-web-service/using-flex-web-service/generate-the-report).
+  Automatic historical splitting is not enabled: it would require persisted
+  progress for each range, independent child-job retries, and a way to show
+  partial completion without claiming the entire range succeeded. Putting
+  recursive splitting inside a single five-minute workflow would not provide
+  those guarantees.
+- A retrieval error calls **POST `/api/service/ibkr/fail`**, not
+  `/api/service/ibkr/report`. Look for **FailureCallback** in the run log.
+  **204** confirms the failure was recorded; **401** indicates that signing
+  was rejected; **409** means the callback did not match a running job or
+  an already-recorded identical failure. A **404** means the route or its
+  callback configuration is unavailable; verify the Worker host and deployment,
+  the selected provider, and the callback owner/account/signing configuration.
+  The runner retries 404, 429, network errors, and server errors with fresh
+  signatures and nonces. Cron reconciliation still covers undelivered
+  failures. Rotating the GitHub dispatch token does not affect incoming
+  callback authentication.
+
 ## Accounting and data coverage
 
 - D1 retains legacy manual investment records behind read-only APIs. They never
