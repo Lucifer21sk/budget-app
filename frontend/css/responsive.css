@@ -1,0 +1,166 @@
+/* =========================================
+   11. RESPONSIVE DESIGN
+========================================= */
+
+@media (max-width: 1100px) {
+    .dashboard-grid,
+    .savings-summary-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .dashboard-charts {
+        grid-template-columns: 1fr;
+    }
+
+    .investment-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 900px) {
+    :root {
+        --sidebar-width: 220px;
+    }
+
+    .page-content {
+        padding: 25px;
+    }
+
+    .topbar {
+        padding: 0 25px;
+    }
+}
+
+@media (max-width: 700px) {
+    .sidebar {
+        transform: translateX(-100%);
+        transition: transform 0.25s ease;
+        min-height: 0;
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+        padding-left: env(safe-area-inset-left);
+    }
+
+    .sidebar.open {
+        transform: translateX(0);
+    }
+
+    .main-content {
+        margin-left: 0;
+    }
+
+    .mobile-menu-button {
+        display: flex;
+    }
+
+    .topbar {
+        height: calc(70px + env(safe-area-inset-top));
+        padding-top: env(safe-area-inset-top);
+        padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+    }
+
+    .topbar-right {
+        gap: 8px;
+    }
+
+    .current-date {
+        display: none;
+    }
+
+    .page-content {
+        padding-block: 22px max(22px, env(safe-area-inset-bottom));
+        padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+    }
+
+    .login-container {
+        min-height: 100dvh;
+        padding-block: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-bottom));
+        padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
+    }
+
+    .page-header h1 {
+        font-size: 24px;
+    }
+
+    .savings-page-header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .savings-section-header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .savings-form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    #savings-goals-list {
+        grid-template-columns: 1fr;
+    }
+
+    .savings-management-panel,
+    .savings-form-panel {
+        padding: 16px;
+    }
+
+    .savings-summary-card {
+        padding: 15px;
+    }
+
+    .savings-summary-card h3 {
+        font-size: 19px;
+    }
+
+    .dashboard-panel,
+    .stat-card {
+        padding: 18px;
+    }
+}
+
+@media (max-width: 550px) {
+    .savings-modal {
+        padding: 18px;
+    }
+
+    .modal-footer-actions {
+        flex-direction: column;
+    }
+
+    .modal-footer-actions button {
+        justify-content: center;
+    }
+}
+
+@media (max-width: 500px) {
+    .dashboard-grid,
+    .investment-summary {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 400px) {
+    .savings-summary-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .modal-goal-settings {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 600px) {
+    .savings-chart-panel {
+        padding: 18px;
+    }
+
+    .savings-chart-panel .savings-section-header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    #savings-chart {
+        height: 240px;
+    }
+}

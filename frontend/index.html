@@ -1,0 +1,206 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+    <meta name="theme-color" content="#172333">
+    <meta name="description" content="Personal finance and budget management">
+
+    <title>Budget App</title>
+
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" href="/icons/budget-192.png">
+    <link rel="apple-touch-icon" href="/icons/budget-180.png">
+    <link rel="stylesheet" href="css/style.css">
+
+    <script defer crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/lucide@0.468.0/dist/umd/lucide.min.js" integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"></script>
+    <script defer crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ"></script>
+    <script src="js/app.js" type="module"></script>
+</head>
+
+<body>
+
+    <div class="login-container" id="login-container" style="display: none;">
+        <div class="login-card">
+            <h1>Welcome back</h1>
+            <p>Sign in to your Budget App</p>
+
+            <form id="login-form">
+                <label for="login-email">Email</label>
+                <input type="email" id="login-email" autocomplete="username" autocapitalize="none" required placeholder="Enter your email">
+
+                <label for="login-password">Password</label>
+                <input type="password" id="login-password" autocomplete="current-password" required placeholder="Enter your password">
+
+                <button type="submit">Sign in</button>
+                <p id="login-error"></p>
+            </form>
+                <p class="auth-switch" id="register-switch" hidden>
+                    Don't have an account?
+                    <button type="button" id="show-register">Create account</button>
+                </p>
+
+                <form id="register-form" style="display: none;">
+                    <label for="register-name">Full name</label>
+                    <input type="text" id="register-name" autocomplete="name" required placeholder="Enter your name">
+
+                    <label for="register-email">Email</label>
+                    <input type="email" id="register-email" autocomplete="username" autocapitalize="none" required placeholder="Enter your email">
+
+                    <label for="register-password">Password</label>
+                    <input type="password" id="register-password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters">
+
+                    <button type="submit">Create account</button>
+                    <p id="register-error"></p>
+                </form>
+
+                <p class="auth-switch" id="back-to-login" style="display: none;">
+                    Already have an account?
+                    <button type="button" id="show-login">Sign in</button>
+                </p>
+        </div>
+    </div>
+
+    <div class="app-container" id="app-container" style="display: none;">
+
+        <!-- SIDEBAR -->
+        <aside class="sidebar">
+
+            <div class="sidebar-header">
+                <div class="brand-icon">
+                    <i data-lucide="wallet"></i>
+                </div>
+
+                <span class="brand-name">Budget<span>App</span></span>
+            </div>
+
+            <div class="sidebar-content">
+
+                <p class="nav-label">MAIN MENU</p>
+
+                <nav class="navigation">
+
+                    <a href="#dashboard" class="nav-item active" data-page="dashboard">
+                        <i data-lucide="layout-dashboard"></i>
+                        <span>Dashboard</span>
+                    </a>
+
+                    <a href="#income" class="nav-item" data-page="income">
+                        <i data-lucide="trending-up"></i>
+                        <span>Income</span>
+                    </a>
+
+                    <a href="#expenses" class="nav-item" data-page="expenses">
+                        <i data-lucide="receipt"></i>
+                        <span>Expenses</span>
+                    </a>
+
+                    <a href="#savings" class="nav-item" data-page="savings">
+                        <i data-lucide="piggy-bank"></i>
+                        <span>Savings</span>
+                    </a>
+
+                    <a href="#investments" class="nav-item" data-page="investments">
+                        <i data-lucide="chart-no-axes-combined"></i>
+                        <span>Investments</span>
+                    </a>
+
+                </nav>
+
+                <p class="nav-label preferences-label">PREFERENCES</p>
+
+                <nav class="navigation">
+
+                    <button class="nav-item theme-toggle" id="theme-toggle" type="button">
+                        <i data-lucide="moon" id="theme-icon"></i>
+                        <span id="theme-label">Dark mode</span>
+                    </button>
+
+                </nav>
+
+            </div>
+
+            <div class="sidebar-footer">
+
+                <div class="user-avatar">
+                    <i data-lucide="user"></i>
+                </div>
+
+                <div class="user-info">
+                    <span class="user-name" id="user-name">My Account</span>
+                    <span class="user-email" id="user-email">Personal finances</span>
+                </div>
+
+                <button class="icon-button logout-button" id="logout-button"
+                        type="button" aria-label="Log out">
+                    <i data-lucide="log-out"></i>
+                </button>
+
+            </div>
+
+        </aside>
+
+
+        <!-- MAIN CONTENT -->
+        <main class="main-content">
+
+            <!-- TOP BAR -->
+            <header class="topbar">
+
+                <div class="topbar-left">
+                    <button class="icon-button mobile-menu-button"
+                            id="mobile-menu-button"
+                            type="button"
+                            aria-label="Open navigation">
+                        <i data-lucide="menu"></i>
+                    </button>
+
+                    <div class="breadcrumb">
+                        <span>Pages</span>
+                        <i data-lucide="chevron-right"></i>
+                        <strong id="current-page-title">Dashboard</strong>
+                    </div>
+                </div>
+
+                <div class="topbar-right">
+
+                    <div class="current-date" id="current-date"></div>
+
+                    <button class="icon-button notification-button"
+                            type="button"
+                            aria-label="Notifications">
+                        <i data-lucide="bell"></i>
+                    </button>
+
+                </div>
+
+            </header>
+
+
+            <!-- PAGE CONTENT -->
+            <section class="page-content" id="page-content">
+
+                <div class="page-header">
+                    <div>
+                        <p class="welcome-text">WELCOME BACK</p>
+                        <h1>Dashboard</h1>
+                        <p class="page-description">
+                            Here's an overview of your finances.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Dashboard content will be added here -->
+
+                <div id="dashboard-content"></div>
+
+            </section>
+
+        </main>
+
+    </div>
+
+</body>
+</html>

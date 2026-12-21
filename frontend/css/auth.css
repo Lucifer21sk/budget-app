@@ -1,0 +1,90 @@
+/* =========================================
+   8. LOGIN SCREEN
+========================================= */
+
+.login-container {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    min-height: 100vh;
+    padding: 20px;
+
+    background: var(--bg-main);
+}
+
+.login-card {
+    width: 100%;
+    max-width: 420px;
+    padding: 40px;
+
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+}
+
+.login-card h1 {
+    margin-bottom: 10px;
+    color: var(--text-primary);
+    font-size: 28px;
+}
+
+.login-card > p {
+    margin-bottom: 30px;
+    color: var(--text-secondary);
+}
+
+.login-card form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.login-card label {
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.login-card input {
+    width: 100%;
+    padding: 13px;
+
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-input);
+
+    color: var(--text-primary);
+    font-size: 14px;
+}
+
+.login-card input:focus,
+.form-field input:focus,
+.savings-section-header select:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.login-card button {
+    padding: 14px;
+    margin-top: 12px;
+
+    border: none;
+    border-radius: 8px;
+    background: var(--accent);
+
+    color: white;
+    font-weight: 600;
+}
+
+.login-card button:hover {
+    background: var(--accent-hover);
+}
+
+#login-error {
+    color: var(--danger);
+    font-size: 13px;
+}
+
+

@@ -1,0 +1,704 @@
+/* =========================================
+   10. SAVINGS DETAILS MODAL
+========================================= */
+
+.savings-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    padding: 20px;
+
+    background: rgba(10, 20, 35, 0.75);
+    backdrop-filter: none;
+    animation: none;
+}
+
+.savings-modal {
+    width: 100%;
+    max-width: 650px;
+    max-height: 90vh;
+    padding: 26px;
+    overflow-y: auto;
+
+    background: #FFFFFF;
+    border: 1px solid var(--border-color);
+    border-radius: 17px;
+    box-shadow: var(--shadow-modal);
+}
+
+[data-theme="dark"] .savings-modal {
+    background: #1F2937;
+}
+
+@keyframes modalFadeIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+.savings-modal-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 15px;
+    margin-bottom: 25px;
+}
+
+.savings-modal-header h2 {
+    margin: 0 0 6px;
+    color: var(--text-primary);
+    font-size: 21px;
+}
+
+.savings-modal-header p {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.modal-close-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 36px;
+    height: 36px;
+
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
+    background: var(--bg-hover);
+
+    color: var(--text-secondary);
+}
+
+.modal-close-button:hover {
+    color: var(--text-primary);
+}
+
+.modal-balance-section {
+    padding: 22px;
+    border: 1px solid rgba(22, 163, 106, 0.18);
+    border-radius: 13px;
+    background: rgba(22, 163, 106, 0.08);
+}
+
+.modal-label {
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.modal-balance-section h1 {
+    margin: 8px 0;
+    color: var(--accent);
+    font-size: 32px;
+}
+
+.modal-balance-section > p {
+    margin: 0 0 20px;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.modal-progress {
+    margin-bottom: 10px;
+}
+
+.modal-progress-info {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.modal-action-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 13px;
+    margin: 20px 0 27px;
+}
+
+.modal-action {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+
+    padding: 17px;
+
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-main);
+
+    text-align: left;
+    transition: background-color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.modal-action svg {
+    width: 23px;
+    height: 23px;
+}
+
+.modal-action strong {
+    color: var(--text-primary);
+    font-size: 14px;
+}
+
+.modal-action span {
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.deposit-action svg {
+    color: var(--accent);
+}
+
+.deposit-action:hover {
+    border-color: var(--accent);
+    background: rgba(22, 163, 106, 0.06);
+}
+
+.withdraw-action svg {
+    color: var(--danger);
+}
+
+.withdraw-action:hover {
+    border-color: var(--danger);
+    background: var(--danger-light);
+}
+
+.modal-history-section {
+    margin-bottom: 22px;
+}
+
+.modal-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+}
+
+.modal-section-header h3 {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 15px;
+}
+
+.modal-section-header span {
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.modal-transaction-history {
+    min-height: 70px;
+}
+
+.modal-goal-settings {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+
+    padding: 17px;
+
+    border: 1px solid var(--border-color);
+    border-radius: 11px;
+    background: var(--bg-main);
+}
+
+.modal-goal-settings div {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.modal-goal-settings span {
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.modal-goal-settings strong {
+    color: var(--text-primary);
+    font-size: 13px;
+}
+
+.modal-footer-actions {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 20px;
+}
+
+.delete-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+
+    padding: 10px 14px;
+
+    border: 1px solid rgba(224, 82, 82, 0.3);
+    border-radius: 9px;
+    background: var(--danger-light);
+
+    color: var(--danger);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.delete-button:hover {
+    background: rgba(224, 82, 82, 0.15);
+}
+
+.modal-footer-actions svg {
+    width: 15px;
+    height: 15px;
+}
+
+
+
+/* Savings modal amount form */
+
+.modal-amount-form {
+    margin-top: 20px;
+    padding: 22px;
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    background: var(--bg-hover);
+}
+
+.modal-amount-form h3 {
+    margin: 0 0 6px;
+    color: var(--text-primary);
+}
+
+.modal-amount-form p {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.modal-amount-form label {
+    display: block;
+    margin: 18px 0 8px;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.modal-amount-form input {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-size: 16px;
+    outline: none;
+}
+
+.modal-amount-form input:focus {
+    border-color: var(--accent);
+}
+
+.modal-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 18px;
+}
+
+.modal-form-actions button {
+    padding: 10px 16px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.modal-form-actions .deposit-action {
+    background: var(--accent);
+    color: white;
+}
+
+.modal-form-actions .withdraw-action {
+    background: var(--danger);
+    color: white;
+}
+
+.modal-form-error {
+    color: var(--danger) !important;
+    margin-top: 8px;
+}
+/* Faster savings modal button hover */
+.modal-action {
+    transition: all 0.08s ease !important;
+}
+
+.modal-action:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-card);
+}
+/* Remove savings modal action hover animations */
+.modal-action,
+.modal-action:hover {
+    transition: none !important;
+    transform: none !important;
+    box-shadow: none !important;
+}
+
+/* =========================================
+   SAVINGS MODAL - EDIT GOAL FORM
+========================================= */
+
+.modal-edit-form {
+    margin-top: 20px;
+    padding: 22px;
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    background: var(--bg-hover);
+}
+
+.modal-edit-form h3 {
+    margin: 0 0 18px;
+    color: var(--text-primary);
+    font-size: 17px;
+}
+
+.modal-edit-form label {
+    display: block;
+    margin: 15px 0 8px;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.modal-edit-form input:not([type="checkbox"]) {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-size: 14px;
+    outline: none;
+}
+
+.modal-edit-form input:focus {
+    border-color: var(--accent);
+}
+
+.modal-edit-form .modal-checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 18px;
+    cursor: pointer;
+}
+
+.modal-edit-form input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
+}
+
+.modal-edit-form .modal-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 22px;
+}
+
+.modal-edit-form .modal-form-actions button {
+    padding: 10px 16px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.modal-edit-form .modal-form-actions .deposit-action {
+    background: var(--accent);
+    color: white;
+}
+
+.modal-edit-form .modal-form-error {
+    color: var(--danger);
+    font-size: 12px;
+    margin-top: 10px;
+}
+/* Remove savings modal animations */
+.savings-modal,
+.savings-modal-overlay,
+.savings-modal-overlay * {
+    animation: none !important;
+    transition: none !important;
+}
+
+/* =========================================
+   SAVINGS TRANSACTION HISTORY
+========================================= */
+
+.modal-transaction-history {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin-top: 12px;
+}
+
+.modal-transaction-item {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 14px 2px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.modal-transaction-item:last-child {
+    border-bottom: none;
+}
+
+.transaction-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+}
+
+.transaction-icon svg {
+    width: 18px;
+    height: 18px;
+}
+
+.transaction-icon.deposit {
+    color: var(--accent);
+    background: var(--accent-light);
+}
+
+.transaction-icon.withdrawal {
+    color: var(--danger);
+    background: var(--danger-light);
+}
+
+.transaction-details {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.transaction-details strong {
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.transaction-details span {
+    color: var(--text-secondary);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.transaction-amount {
+    flex-shrink: 0;
+    font-size: 13px;
+    font-weight: 700;
+    text-align: right;
+}
+
+.transaction-amount.deposit {
+    color: var(--accent);
+}
+
+.transaction-amount.withdrawal {
+    color: var(--danger);
+}
+
+.history-loading {
+    padding: 20px 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+    text-align: center;
+}
+
+/* DELETE GOAL CONFIRMATION */
+
+.delete-confirmation {
+    margin-top: 20px;
+    padding: 24px;
+    border: 1px solid rgba(224, 82, 82, 0.25);
+    border-radius: 14px;
+    background: var(--danger-light);
+    text-align: center;
+}
+
+.delete-confirmation-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 15px;
+    border-radius: 50%;
+    background: rgba(224, 82, 82, 0.13);
+    color: var(--danger);
+}
+
+.delete-confirmation-icon svg {
+    width: 23px;
+    height: 23px;
+}
+
+.delete-confirmation h3 {
+    margin-bottom: 9px;
+    color: var(--text-primary);
+    font-size: 17px;
+}
+
+.delete-confirmation p {
+    max-width: 420px;
+    margin: 0 auto;
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.delete-confirmation-actions {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 22px;
+}
+
+.delete-confirm-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 10px 15px;
+    border: none;
+    border-radius: 9px;
+    background: var(--danger);
+    color: white;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.delete-confirm-button:hover {
+    background: #C83F3F;
+}
+
+.delete-confirm-button svg {
+    width: 15px;
+    height: 15px;
+}
+/* Transaction action buttons */
+.transaction-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 8px;
+}
+
+.transaction-actions button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    cursor: pointer;
+}
+
+.transaction-actions button svg {
+    width: 15px;
+    height: 15px;
+}
+
+.transaction-edit-button {
+    color: var(--text-secondary);
+}
+
+.transaction-edit-button:hover {
+    background: var(--blue-light, var(--bg-hover));
+    color: var(--blue);
+}
+
+.transaction-delete-button {
+    color: var(--danger);
+}
+
+.transaction-delete-button:hover {
+    background: var(--danger-light);
+}
+/* =========================================
+   TRANSACTION EDIT FORM
+========================================= */
+
+.modal-transaction-edit-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 20px 0;
+    padding: 20px;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-hover);
+}
+
+.modal-transaction-edit-form h3 {
+    margin: 0 0 6px;
+    color: var(--text-primary);
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.modal-transaction-edit-form label {
+    margin-bottom: -7px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.modal-transaction-edit-form input,
+.modal-transaction-edit-form select {
+    width: 100%;
+    min-height: 42px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    outline: none;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 13px;
+}
+
+.modal-transaction-edit-form input:focus,
+.modal-transaction-edit-form select:focus {
+    border-color: var(--accent);
+}
+
+.modal-transaction-edit-form .modal-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.modal-transaction-edit-form .modal-form-error {
+    margin: 0;
+    color: var(--danger);
+    font-size: 12px;
+}

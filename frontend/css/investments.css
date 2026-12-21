@@ -1,0 +1,132 @@
+.investment-content:not([hidden]) {
+    display: grid;
+    gap: 20px;
+}
+
+.investment-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.investment-cards .summary-card-icon {
+    width: 44px;
+    height: 44px;
+}
+
+.investment-cards .summary-card-icon svg {
+    width: 22px;
+    height: 22px;
+}
+
+.investment-loss {
+    color: var(--danger);
+    background: var(--danger-light);
+}
+
+.investment-header {
+    flex-wrap: wrap;
+}
+
+.investment-setup {
+    width: min(100%, 760px);
+}
+
+.investment-setup > * + * {
+    margin-top: 12px;
+}
+
+.investment-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 12px;
+    margin: 14px 0;
+}
+
+.investment-facts dt,
+.investment-facts small {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.investment-facts dd {
+    margin: 3px 0 0;
+    overflow-wrap: anywhere;
+}
+
+.investment-facts small {
+    display: block;
+}
+
+.investment-allocation {
+    display: grid;
+    grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
+    align-items: center;
+    gap: 14px;
+}
+
+.investment-allocation .income-chart-frame {
+    height: 240px;
+}
+
+.investment-allocation .income-empty {
+    grid-column: 1 / -1;
+}
+
+.investment-legend {
+    padding: 0;
+    list-style: none;
+}
+
+.investment-legend li {
+    display: grid;
+    grid-template-columns: 10px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    margin: 6px 0;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.investment-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+}
+
+.investment-list .income-source-value {
+    max-width: 46%;
+    overflow-wrap: anywhere;
+}
+
+.investment-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.investment-filters label {
+    display: grid;
+    gap: 4px;
+    font-size: 13px;
+    min-width: 0;
+}
+
+.investment-filters :is(select,input) {
+    max-width: 100%;
+}
+
+@media (max-width: 700px) {
+    .investments-page .investment-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .investment-allocation {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 360px) {
+    .investments-page .investment-cards {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

@@ -1,0 +1,12 @@
+/* Main stylesheet: imports the app's separated CSS modules. */
+@import url("./variables.css");
+@import url("./base.css");
+@import url("./layout.css");
+@import url("./dashboard.css");
+@import url("./auth.css");
+@import url("./savings.css");
+@import url("./modals.css");
+@import url("./income.css");
+@import url("./expenses.css");
+@import url("./investments.css");
+@import url("./responsive.css");
