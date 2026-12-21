@@ -1,4 +1,5 @@
 import { transactionMarkup } from "./investments/transactions.js";
+import { lastSyncLabel } from "./investments/sync-time.js";
 import { ibkrRequest } from "./api.js";
 import { dateLabel, escapeHTML as escape } from "./shared/format.js";
 import { dialogMarkup, mountExpenseDialog } from "./expenses/dialog.js";
@@ -88,10 +89,12 @@ export function renderInvestmentsPage(host) {
         const github = state?.provider === "github";
         const attention = connection?.connected && (syncNotice || latest?.status === "failed" || (github && !state?.syncReady));
         const label = !state ? "Checking connection" : !connection?.connected ? "Disconnected" :
-            attention ? "Needs attention" : running(latest) ? "Syncing" : "Connected";
+            latest?.status === "failed" ? "Sync failed" : attention ? "Needs attention" : running(latest) ? "Syncing" : "Connected";
+        const lastSync = lastSyncLabel(connection?.last_success, connection?.sync_zone);
         q("[data-connection-status]").innerHTML = `<span class="investment-status-dot ${!state ? "" :
             !connection?.connected ? "disconnected" : attention || running(latest) ? "attention" : "connected"}"></span>
-            <span>${label}${connection?.last_success ? ` ? ${escape(stamp(connection.last_success))}` : ""}</span>`;
+            <span class="investment-status-label">${label}</span>
+            ${lastSync ? `<small class="investment-last-sync">${escape(lastSync)}</small>` : ""}`;
         if (settingsView?.current()) {
             settingsView.body.querySelector("[data-sync-notice]").textContent = syncNotice;
             settingsView.body.querySelector('[data-action="check-sync"]').hidden = !syncNotice;

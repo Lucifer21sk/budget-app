@@ -38,3 +38,14 @@ test("YTD suppresses unverified figures for missing coverage, transfer ambiguity
     assert.equal(covers([{ from_date: start, to_date: "2026-01-31" },
         { from_date: "2026-02-01", to_date: closing.date }], start, closing.date), true);
 });
+
+test("reason codes distinguish coverage warnings from gaps and cash ambiguity from realized P&L", () => {
+    const result = calculate({
+        coverage: [{ ...coverage[0], warnings: 1 }],
+        activity: [...activity, { date: start, type: "transfer_unclassified", cents: 100 }]
+    });
+    assert.deepEqual(result.unavailable_reasons.deposits_cents, ["coverage_warnings", "ambiguous_transfers"]);
+    assert.deepEqual(result.unavailable_reasons.realized_cents, ["coverage_warnings"]);
+    assert.deepEqual(calculate({ coverage: [], opening: null }).unavailable_reasons.return_pct,
+        ["coverage_gap", "missing_opening_valuation"]);
+});

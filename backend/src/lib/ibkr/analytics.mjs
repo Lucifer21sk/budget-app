@@ -3,10 +3,10 @@ const nextDate = date => new Date(Date.parse(date) + day).toISOString().slice(0,
 const total = rows => rows.some(row => row.cents == null || row.missing) ? null :
     rows.reduce((sum, row) => sum + row.cents, 0);
 
-export function covers(ranges, from, to) {
+export function covers(ranges, from, to, { allowWarnings = false } = {}) {
     let remaining = from;
     for (const range of ranges) {
-        if (range.warnings || range.to_date < remaining) continue;
+        if ((!allowWarnings && range.warnings) || range.to_date < remaining) continue;
         if (range.from_date > remaining) return false;
         if (range.to_date >= to) return true;
         remaining = nextDate(range.to_date);
@@ -36,7 +36,32 @@ export function ytdMetrics({ start, closing, opening, coverage, activity, trades
     const gross = sum("dividend");
     const withholding = sum("tax");
     const netDividends = gross == null || withholding == null ? null : gross + withholding;
+    const coverageReasons = [];
+    if (end < start) coverageReasons.push("no_ytd_valuation");
+    else if (!complete) {
+        if (!covers(coverage, start, end, { allowWarnings: true })) coverageReasons.push("coverage_gap");
+        if (coverage.some(range => range.warnings && range.from_date <= end && range.to_date >= start)) {
+            coverageReasons.push("coverage_warnings");
+        }
+    }
+    const cashReasons = type => [...coverageReasons, ...(ambiguous ? ["ambiguous_transfers"] : []),
+        ...(rows.some(row => row.type === type && (row.missing || row.cents == null)) ? ["missing_flow_fx"] : [])];
+    const depositReasons = cashReasons("deposit");
+    const withdrawalReasons = cashReasons("withdrawal");
+    const netReasons = [...new Set([...depositReasons, ...withdrawalReasons])];
+    const profitReasons = [...netReasons, ...(capitalRisk ? ["capital_adjustments"] : []),
+        ...(!opening || opening.nav_cents == null ? ["missing_opening_valuation"] : !bridge ? ["unverified_opening_bridge"] : []),
+        ...(closing.nav_cents == null ? ["missing_closing_valuation"] : [])];
     return { start, end, complete, ambiguous, capital_risk: capitalRisk, opening_date: opening?.date ?? null,
+        unavailable_reasons: {
+            deposits_cents: depositReasons,
+            withdrawals_cents: withdrawalReasons,
+            net_cents: netReasons,
+            profit_cents: profitReasons,
+            return_pct: [...profitReasons, ...(profit != null && !(weighted > 0) ? ["invalid_return_base"] : [])],
+            realized_cents: [...coverageReasons, ...(capitalRisk ? ["capital_adjustments"] : []),
+                ...(total(trades) == null ? ["missing_realized_data"] : [])]
+        },
         deposits_cents: deposits, withdrawals_cents: withdrawals == null ? null : -withdrawals,
         net_cents: net, profit_cents: profit, return_pct: weighted > 0 ? profit / weighted * 100 : null,
         realized_cents: complete && !capitalRisk ? total(trades) : null,

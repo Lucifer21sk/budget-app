@@ -382,6 +382,14 @@ The Investments header shows connection status and the last successful import.
 Use the gear for synchronization, failure messages and backfills; use **View
 transactions** beside Current holdings for the read-only transaction modal.
 
+The portfolio chart uses the actual imported NAV observation dates on a
+calendar axis. Transaction-coverage warnings do not hide NAV observations.
+An explicit unavailable NAV or more than one week between observations
+breaks the line; shorter closures remain connected without adding values.
+Financial totals still require the appropriate statement coverage. The
+Performance details modal lists the separate validation blockers for each
+unavailable YTD metric.
+
 - **YTD:** January 1 in the configured synchronization time zone through the
   latest imported valuation date. Activity is grouped by the dates in the
   statement, not by the personal budget tracking start. Continuous coverage

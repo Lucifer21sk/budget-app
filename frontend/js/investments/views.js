@@ -11,27 +11,59 @@ export function original(value, currency) {
 const cardFields = [
     ["Portfolio value", "portfolio_cents", "chart-no-axes-combined", "blue"],
     ["Deposits YTD", "deposits_cents", "arrow-down-up", "purple"],
-    ["Return YTD", "return_pct", "percent"],
-    ["Profit / loss YTD", "profit_cents", "trending-up"],
-    ["Realized P&L YTD", "realized_cents", "check-check"],
-    ["Unrealized P&L", "unrealized_cents", "layers"]
+    ["Return YTD", "return_pct", "percent", "green"],
+    ["Profit / loss YTD", "profit_cents", "trending-up", "green"],
+    ["Realized P&L YTD", "realized_cents", "check-check", "blue"],
+    ["Unrealized P&L", "unrealized_cents", "layers", "green"]
 ];
+
+const metricTone = value => value == null || value === 0 ? "" : value > 0 ? "investment-positive" : "investment-negative";
+const metricText = (value, format = euro) => value == null ? '<span aria-label="Unavailable">&mdash;</span>' : format(value);
 
 export function cards(portfolio) {
     const ytd = portfolio.ytd ?? {};
-    return cardFields.map(([title, field, icon, neutral]) => {
+    return cardFields.map(([title, field, icon, iconColor]) => {
         const value = ["portfolio_cents", "unrealized_cents"].includes(field) ? portfolio[field] : ytd[field];
-        const style = value == null || value === 0 ? "investment-neutral" : neutral ?? (value > 0 ? "green" : "investment-loss");
         const format = field === "return_pct" ? pct : euro;
         return `<button type="button" class="savings-summary-card investment-metric" data-action="performance">
-            <div class="summary-card-icon ${style}" aria-hidden="true"><i data-lucide="${icon}"></i></div>
-            <span>${title}</span><strong class="investment-metric-value">${format(value)}</strong>
+            <div class="summary-card-icon ${iconColor}" aria-hidden="true"><i data-lucide="${icon}"></i></div>
+            <span class="investment-metric-label">${title}</span>
+            <strong class="investment-metric-value ${metricTone(value)}">${metricText(value, format)}</strong>
             ${field === "portfolio_cents" ? `<small>As of ${dateLabel(portfolio.valuation_date)}</small>` : ""}
             ${field === "return_pct" && value != null ? "<small>Modified Dietz estimate</small>" : ""}
-            ${field === "deposits_cents" ? `<small>Withdrawals ${euro(ytd.withdrawals_cents)}</small>
-                <small class="investment-net">Net invested ${euro(ytd.net_cents)}</small>` : ""}
+            ${field === "deposits_cents" ? `<small class="investment-metric-row"><span>Withdrawals</span><strong>${metricText(ytd.withdrawals_cents)}</strong></small>
+                <small class="investment-metric-row investment-net"><span>Net invested</span><strong class="${metricTone(ytd.net_cents)}">${metricText(ytd.net_cents)}</strong></small>` : ""}
         </button>`;
     }).join("");
+}
+
+const reasonText = {
+    no_ytd_valuation: "No valuation in the reporting year.",
+    coverage_gap: "The imported statement date ranges do not cover the full YTD period.",
+    coverage_warnings: "Some relevant statements have import warnings.",
+    ambiguous_transfers: "Unclassified transfers have not been verified as external.",
+    missing_flow_fx: "Some external cash flows have no EUR conversion.",
+    capital_adjustments: "Potential non-cash capital adjustments need verification.",
+    missing_opening_valuation: "No opening valuation was available.",
+    unverified_opening_bridge: "The opening valuation is too old or activity before January 1 cannot be verified.",
+    missing_closing_valuation: "The closing valuation is unavailable in EUR.",
+    invalid_return_base: "The weighted capital base is not positive or the measurement period is too short.",
+    missing_realized_data: "Some executions lack reported realized P&L or its EUR conversion."
+};
+
+function metricDiagnostics(portfolio) {
+    const ytd = portfolio.ytd ?? {};
+    const entries = [
+        ["Deposits YTD", "deposits_cents"], ["Withdrawals YTD", "withdrawals_cents"],
+        ["Net invested YTD", "net_cents"], ["Return YTD", "return_pct"],
+        ["Profit / loss YTD", "profit_cents"], ["Realized P&L YTD", "realized_cents"]
+    ].filter(([, key]) => ytd[key] == null).map(([label, key]) => {
+        const reasons = (ytd.unavailable_reasons?.[key] ?? []).map(code => reasonText[code]).filter(Boolean);
+        return [label, reasons.length ? reasons.join(" ") : "The imported data does not support this metric."];
+    });
+    if (portfolio.portfolio_cents == null) entries.push(["Portfolio value", "The closing valuation is unavailable in EUR."]);
+    if (portfolio.unrealized_cents == null) entries.push(["Unrealized P&L", "Open-position P&L or its EUR conversion is missing."]);
+    return entries.length ? `<h3>Why values are unavailable</h3>${facts(entries)}` : "";
 }
 
 function sumActivity(records, type) {
@@ -49,6 +81,7 @@ export function profitBreakdown(portfolio, activity) {
     const period = portfolio.performance;
     const ytd = portfolio.ytd;
     return `
+        ${metricDiagnostics(portfolio)}
         <p>YTD through ${dateLabel(portfolio.valuation_date)}. ${ytd?.complete ? "Imported coverage spans the period." :
             "Complete imported coverage is not available."}
             ${ytd?.ambiguous ? "Unclassified transfers prevent a reliable contribution total." : ""}

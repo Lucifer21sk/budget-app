@@ -17,11 +17,6 @@
     height: 22px;
 }
 
-.investment-loss {
-    color: var(--danger);
-    background: var(--danger-light);
-}
-
 .investment-header {
     flex-wrap: wrap;
 }
@@ -34,9 +29,15 @@
 }
 
 [data-connection-status] {
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr);
+    gap: 2px 6px;
     font-size: 13px;
     color: var(--text-secondary);
 }
+
+.investment-status-label { color: var(--text-primary); }
+.investment-last-sync { grid-column: 2; }
 
 .investment-status-dot {
     width: 8px;
@@ -46,7 +47,7 @@
     background: var(--text-secondary);
 }
 
-.investment-status-dot.connected { background: var(--accent); }
+.investment-status-dot.connected { background: #16a36a; }
 .investment-status-dot.disconnected { background: var(--danger); }
 .investment-status-dot.attention { background: var(--orange, #c06b21); }
 
@@ -62,6 +63,11 @@
 .investment-gear svg { width: 18px; height: 18px; }
 
 .investment-metric {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    min-width: 0;
     cursor: pointer;
     font: inherit;
     color: inherit;
@@ -69,11 +75,20 @@
 }
 
 .investment-metric-value { font-size: clamp(17px, 2.5vw, 24px); }
+.investment-metric-label { min-height: 2lh; }
 .investment-metric small,
 .investment-holdings small,
 [data-holdings-total] { display: block; color: var(--text-secondary); }
+.investment-metric .investment-metric-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    width: 100%;
+}
+.investment-metric-row strong { text-align: right; overflow-wrap: anywhere; }
 .investment-net { border-top: 1px solid var(--border-color); margin-top: 5px; padding-top: 5px; }
-.investment-neutral { color: var(--text-secondary); background: var(--bg-main); }
+.investment-positive { color: var(--accent); }
+.investment-negative { color: var(--danger); }
 
 .investment-holdings {
     width: 100%;

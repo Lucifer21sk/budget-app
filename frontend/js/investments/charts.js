@@ -1,6 +1,7 @@
 import { monthLabel, shiftMonth } from "../month-navigation.js";
 import { dateLabel } from "../shared/format.js";
 import { euro } from "./views.js";
+import { firstPortfolioDate, valuationSeries, valuationTicks } from "./valuation-series.js";
 
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(`--${key}`).trim();
 const chartOptions = { responsive: true, maintainAspectRatio: false, animation: false };
@@ -62,15 +63,6 @@ function firstMonth(period, overview) {
     return shiftMonth(overview.valuation_date.slice(0, 7), 1 - Number(period));
 }
 
-function firstPortfolioDate(period, overview) {
-    if (period === "all") return "";
-    if (period === "ytd") return overview.ytd?.start ?? "";
-    const month = shiftMonth(overview.valuation_date.slice(0, 7), -Number(period));
-    const nextMonth = Date.parse(shiftMonth(month, 1) + "-01");
-    const lastDay = new Date(nextMonth - 86_400_000).getUTCDate();
-    return `${month}-${String(Math.min(lastDay, Number(overview.valuation_date.slice(8)))).padStart(2, "0")}`;
-}
-
 const euros = value => value == null ? null : value / 100;
 
 export function mountInvestmentCharts(page) {
@@ -84,18 +76,11 @@ export function mountInvestmentCharts(page) {
 
     function renderPortfolio() {
         const first = firstPortfolioDate(portfolioPanel.querySelector("select").value, overview);
-        const points = data?.history.filter(point => point.date >= first) ?? [];
-        const labels = [], series = [];
-        for (const [index, point] of points.entries()) {
-            if (index && !covered(coverage, nextDate(points[index - 1].date), point.date)) {
-                labels.push("");
-                series.push(null);
-            }
-            labels.push(dateLabel(point.date));
-            series.push(euros(point.nav_cents));
-        }
-        portfolio.draw(series.some(value => value != null) ? formatData("line", labels, [{
-            label: "Portfolio value", data: series, borderColor: color("blue"), pointRadius: 0,
+        const series = valuationSeries(data?.history ?? [], first);
+        if (!series.some(point => point.y != null)) { portfolio.draw(null); return; }
+        const config = formatData("line", [], [{
+            label: "Portfolio value", data: series, borderColor: color("blue"),
+            pointRadius: ({ dataIndex: i }) => series[i - 1]?.y == null && series[i + 1]?.y == null ? 3 : 0,
             pointHoverRadius: 4, spanGaps: false, fill: true,
             backgroundColor: ({ chart }) => {
                 if (!chart.chartArea) return "transparent";
@@ -104,7 +89,26 @@ export function mountInvestmentCharts(page) {
                 gradient.addColorStop(1, "rgba(66,133,212,0)");
                 return gradient;
             }
-        }]) : null);
+        }]);
+        const iso = timestamp => new Date(timestamp).toISOString().slice(0, 10);
+        const short = series.at(-1).x - series[0].x < 45 * 86_400_000;
+        const tickFormat = new Intl.DateTimeFormat("en", {
+            month: "short", timeZone: "UTC", ...(short ? { day: "numeric" } :
+                iso(series[0].x).slice(0, 4) !== iso(series.at(-1).x).slice(0, 4) ? { year: "2-digit" } : {})
+        });
+        Object.assign(config.options.scales.x, {
+            type: "linear", bounds: "data", min: series[0].x, max: series.at(-1).x,
+            afterBuildTicks(scale) {
+                const limit = Math.max(3, Math.min(12, Math.floor(scale.width / 60)));
+                scale.ticks = valuationTicks(scale.min, scale.max, limit).map(value => ({ value }));
+            }
+        });
+        config.options.scales.x.ticks.callback = value => tickFormat.format(value);
+        config.options.plugins.tooltip.callbacks = {
+            title: ([item]) => item ? dateLabel(iso(item.raw.x)) : "",
+            label: item => `Portfolio value: ${euro(item.raw.y * 100)}`
+        };
+        portfolio.draw(config);
     }
 
     function renderDividends() {
