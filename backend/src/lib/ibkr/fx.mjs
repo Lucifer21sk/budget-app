@@ -12,6 +12,7 @@ export async function fillHistoricalRates(db, report, request = fetch) {
     for (const item of report.transactions) {
         if (item.cancelled) continue;
         if (item.eur_cents === null) add(item.currency, item.date);
+        if (item.realized != null && item.realized_cents == null) add(item.currency, item.date);
         if (item.commission !== null && item.commission_eur_cents === null) add(item.commission_currency, item.date);
     }
     for (const snapshot of report.snapshots) {
@@ -75,6 +76,9 @@ export async function fillHistoricalRates(db, report, request = fetch) {
     for (const item of report.transactions) {
         if (item.cancelled) continue;
         convert(item, item.date, item.amount);
+        if (item.realized != null && item.realized_cents == null) {
+            item.realized_cents = eurCents(item.realized, rates.get(`${item.currency}/${item.date}`)?.rate);
+        }
         if (item.commission !== null && item.commission_eur_cents === null) {
             const lookup = rates.get(`${item.commission_currency}/${item.date}`);
             item.commission_eur_cents = eurCents(item.commission, lookup?.rate);

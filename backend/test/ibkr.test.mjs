@@ -471,7 +471,9 @@ test("durable sync leases, atomic imports, duplicate and corrected reports, FX, 
     await advanceJob(env,backfill.id,"owner",request);
     assert.equal(row(backfill.id).status, "success");
     assert.equal(row(backfill.id).duplicates, 8);
+    const analyticsBefore = (await portfolioOverview(db, "owner")).ytd;
     db.sql.exec("UPDATE ibkr_connections SET tracking_start='2026-11-01'");
+    assert.deepEqual((await portfolioOverview(db, "owner")).ytd, analyticsBefore);
     assert.equal((await brokerageBudget(db,"owner","2026-11")).transfer_cents, 90020);
 
     async function sync() {

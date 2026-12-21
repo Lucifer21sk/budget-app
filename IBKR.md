@@ -376,6 +376,68 @@ sections. If the template already matches this checklist, use the code on
 the job to narrow the issue before changing any settings. Altering fields on
 the same saved query does not require rotating the token or changing its ID.
 
+## Investments dashboard calculations
+
+The Investments header shows connection status and the last successful import.
+Use the gear for synchronization, failure messages and backfills; use **View
+transactions** beside Current holdings for the read-only transaction modal.
+
+- **YTD:** January 1 in the configured synchronization time zone through the
+  latest imported valuation date. Activity is grouped by the dates in the
+  statement, not by the personal budget tracking start. Continuous coverage
+  without recorded import warnings is required for complete YTD activity.
+- **Cash flows:** Gross deposits and gross withdrawals use only classified
+  external cash movement. Net invested subtracts gross withdrawals. Missing
+  EUR conversions or ambiguous transfers block the affected total.
+- **Profit and return:** Use the latest reliable opening valuation in the
+  seven days before January 1. When it predates December 31, require imported
+  coverage through the intervening dates and no intervening external flows or
+  identified capital adjustments. Profit is closing NAV less opening NAV
+  and net external contributions. Modified Dietz divides that profit by
+  opening NAV plus end-of-day, day-weighted external cash flows.
+  The opening date is shown in Performance details; this is an estimate,
+  not an exact time-weighted or IBKR-reported return. Detected asset transfers
+  and corporate/capital adjustments block the cash-only profit and return
+  rather than being ignored.
+- **Realized P&L:** Sum IBKR FIFO realized amounts on imported closing
+  executions, including partial closes and excluding canceled/corrected-out
+  rows, FX executions and explicitly opening trades. Use the reported EUR
+  conversion or historical FX when available. Do not subtract execution
+  commissions again: IBKR nets them in FIFO realized P&L. Corporate adjustments
+  that cannot be attributed conservatively block the account total.
+- **Unrealized P&L:** Sum reported EUR unrealized P&L on currently open
+  positions. Holding return divides it by absolute EUR cost basis when
+  nonzero. Allocation divides market value by total holdings market value
+  (excludes cash).
+- **Dividends:** Net here means gross dividends plus imported signed withholding
+  (including refunds), not withholding attributable to individual dividends.
+  The monthly average uses every elapsed calendar month through the valuation
+  date. The chart distinguishes a covered month with no activity from unknown
+  activity. Reinvestment is separate and not counted as new contributed cash.
+
+The production aggregate inspected during this change had no classified
+external cash deposits or withdrawals, but did have unclassified transfers
+with EUR amounts and bank-related wording. The stored entries do not prove
+the original broker type or whether the transfers were external. Do not
+reclassify by wording alone. Confirm **Cash Transactions** includes all
+cash movement types, with Type, Description, Transaction ID, Date/Time,
+Currency, Amount and FX Rate to Base. To validate realized P&L, include
+**Trades → Executions**, Trade ID, Original Trade ID, Open/Close Indicator,
+FIFO Realized P&L, Currency, FX Rate to Base, and commission fields. Use NAV
+in Base for the December opening and current valuation, Open Positions at
+Summary level, and include **Transfers**, **Corporate Actions**, and
+**Change in NAV** (Asset Transfers and Linking Adjustments) to identify
+possible non-cash capital adjustments. Missing optional sections cannot
+prove that no adjustments occurred.
+
+For incomplete records or missing fields, correct the Flex template and
+reimport the affected dates using **Backfill history**, including the prior
+December where needed. Imports reuse broker transaction IDs and the existing
+correction rules; there is no destructive reconciliation or database migration.
+Reimport also populates the newly retained execution fields. Transfers still
+ambiguous after reimport should remain excluded from both contribution totals
+and personal budget adjustments until verified against the source.
+
 ## Accounting and data coverage
 
 - D1 retains legacy manual investment records behind read-only APIs. They never

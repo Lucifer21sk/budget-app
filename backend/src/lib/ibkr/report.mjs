@@ -150,6 +150,8 @@ function transaction(node, base) {
         price: decimal(row.tradePrice), commission: decimal(row.ibCommission),
         commission_currency: commissionCurrency,
         commission_eur_cents: eurCents(row.ibCommission, commissionCurrency === code ? fx : commissionCurrency === "EUR" ? "1" : null),
+        open_close: trade ? text(row.openCloseIndicator) : null,
+        realized: trade ? decimal(row.fifoPnlRealized) : null,
         realized_cents: eurCents(row.fifoPnlRealized, fx)
     };
 }
@@ -275,6 +277,7 @@ export function parseFlexReport(xml, { history = false } = {}) {
                 [opening, cashFlows, assetFlows, links].every(value => value !== null);
             const capital = reconciled ? opening + cashFlows + assetFlows + links : null;
             latest.performance = {
+                capital_adjustment: Number(assetFlows ?? 0) !== 0 || Number(links ?? 0) !== 0,
                 from, to, realized_cents: eurCents(actual.realized ?? actual.realizedPnl, fx),
                 fx_cents: eurCents(actual.forexTranslation, fx),
                 profit_cents: reconciled ? closing - capital : null,

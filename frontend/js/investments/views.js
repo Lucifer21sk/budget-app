@@ -10,21 +10,27 @@ export function original(value, currency) {
 
 const cardFields = [
     ["Portfolio value", "portfolio_cents", "chart-no-axes-combined", "blue"],
-    ["Imported net contributions", "net_contributions_cents", "arrow-down-up", "purple"],
-    ["Report profit / loss", "profit_cents", "trending-up", "green"],
-    ["Simple report return", "total_return", "percent", "green"],
-    ["Holdings market value", "holdings_cents", "layers", "blue"],
-    ["Brokerage cash", "cash_cents", "wallet", "orange"]
+    ["Deposits YTD", "deposits_cents", "arrow-down-up", "purple"],
+    ["Return YTD", "return_pct", "percent"],
+    ["Profit / loss YTD", "profit_cents", "trending-up"],
+    ["Realized P&L YTD", "realized_cents", "check-check"],
+    ["Unrealized P&L", "unrealized_cents", "layers"]
 ];
 
 export function cards(portfolio) {
-    return cardFields.map(([title, field, icon, color]) => {
-        const value = portfolio[field];
-        const style = color === "green" && value < 0 ? "investment-loss" : color;
-        return `<div class="savings-summary-card">
+    const ytd = portfolio.ytd ?? {};
+    return cardFields.map(([title, field, icon, neutral]) => {
+        const value = ["portfolio_cents", "unrealized_cents"].includes(field) ? portfolio[field] : ytd[field];
+        const style = value == null || value === 0 ? "investment-neutral" : neutral ?? (value > 0 ? "green" : "investment-loss");
+        const format = field === "return_pct" ? pct : euro;
+        return `<button type="button" class="savings-summary-card investment-metric" data-action="performance">
             <div class="summary-card-icon ${style}" aria-hidden="true"><i data-lucide="${icon}"></i></div>
-            <span>${title}</span><h3>${field === "total_return" ? pct(value) : euro(value)}</h3>
-        </div>`;
+            <span>${title}</span><strong class="investment-metric-value">${format(value)}</strong>
+            ${field === "portfolio_cents" ? `<small>As of ${dateLabel(portfolio.valuation_date)}</small>` : ""}
+            ${field === "return_pct" && value != null ? "<small>Modified Dietz estimate</small>" : ""}
+            ${field === "deposits_cents" ? `<small>Withdrawals ${euro(ytd.withdrawals_cents)}</small>
+                <small class="investment-net">Net invested ${euro(ytd.net_cents)}</small>` : ""}
+        </button>`;
     }).join("");
 }
 
@@ -41,7 +47,14 @@ function facts(values) {
 
 export function profitBreakdown(portfolio, activity) {
     const period = portfolio.performance;
+    const ytd = portfolio.ytd;
     return `
+        <p>YTD through ${dateLabel(portfolio.valuation_date)}. ${ytd?.complete ? "Imported coverage spans the period." :
+            "Complete imported coverage is not available."}
+            ${ytd?.ambiguous ? "Unclassified transfers prevent a reliable contribution total." : ""}
+            ${ytd?.capital_risk ? "Potential capital adjustments prevent a reliable return." : ""}</p>
+        <p>Opening valuation: ${ytd?.opening_date ? dateLabel(ytd.opening_date) : "Unavailable"}.
+            YTD return uses Modified Dietz; it is not an IBKR-reported return.</p>
         ${period ? `<p class="income-muted">IBKR report period: ${dateLabel(period.from)}–${dateLabel(period.to)}.
             Snapshot metrics and imported-period activity below are not additive.</p>`
             : '<p class="income-muted">No reconciled profit and loss report is available. Imported activity is not a lifetime return.</p>'}
@@ -51,53 +64,50 @@ export function profitBreakdown(portfolio, activity) {
             ["Imported withholding", euro(sumActivity(activity, "tax"))], ["Imported cash fees", euro(sumActivity(activity, "fee"))],
             ["Imported cash commissions", euro(sumActivity(activity, "commission"))],
             ["Execution commissions (reported on trades)", euro(sumActivity(activity, "trade_commission"))],
+            ["Identified reinvestment purchases", euro(sumActivity(activity, "reinvestment"))],
             ["Imported deposits", euro(portfolio.deposits_cents)], ["Imported withdrawals", euro(portfolio.withdrawals_cents)]
         ])}`;
 }
 
-export function dividends(activity, today) {
-    const month = today.slice(0, 7);
-    const year = today.slice(0, 4);
-    const gross = sumActivity(activity, "dividend");
-    const withholding = sumActivity(activity, "tax");
-    const reinvested = sumActivity(activity, "reinvestment");
-    if ([gross, withholding, reinvested].every(value => value === null)) return empty("No dividend analytics available in imported reports.");
-    const months = new Set(activity.filter(item => item.type === "dividend").map(item => item.month)).size;
-    return `<p class="income-muted">Imported periods only. Withholding is not linked to individual dividends;
-        retained amounts and reinvestment rates are unavailable without a reliable linkage.</p>
-        ${facts([
-            ["Gross this month", euro(sumActivity(activity.filter(item => item.month === month), "dividend"))],
-            ["Gross this year", euro(sumActivity(activity.filter(item => item.month.startsWith(year)), "dividend"))],
-            ["Average per dividend-paying month", euro(gross == null || !months ? null : Math.round(gross / months))],
-            ["Gross imported dividends", euro(gross)], ["Imported withholding", euro(withholding)],
-            ["Gross less imported withholding", euro(gross == null || withholding == null ? null : gross - Math.abs(withholding))],
-            ["Identified reinvestment purchases", euro(reinvested == null ? null : Math.abs(reinvested))]
-        ])}`;
+export function dividends(ytd) {
+    return facts([
+        ["Gross dividends YTD", euro(ytd?.gross_dividends_cents)],
+        ["Gross less imported withholding YTD", euro(ytd?.net_dividends_cents)],
+        ["Imported withholding YTD", euro(ytd?.withholding_cents)],
+        ["Monthly average after imported withholding", euro(ytd?.average_dividends_cents)]
+    ]);
 }
 
 export function cashBalances(portfolio) {
     if (!portfolio.cash.length) return empty(portfolio.cash_cents == null ? "Currency cash balances are unavailable."
         : `IBKR reported ${euro(portfolio.cash_cents)} in closing cash but did not provide a currency breakdown.`);
-    return `<p class="income-muted">Reported closing cash, not cash available for withdrawal.</p>
+    return `<p><strong>${euro(portfolio.cash_cents)}</strong> total brokerage cash</p>
         ${facts(portfolio.cash.map(item => [escape(item.currency), `${original(item.balance, item.currency)}
           <small>${euro(item.eur_cents)}${item.fx_date && item.fx_date !== portfolio.valuation_date ? ` · FX ${dateLabel(item.fx_date)}` : ""}</small>`]))}`;
 }
 
+const holdingReturn = item => item.cost_cents && item.unrealized_cents != null ?
+    item.unrealized_cents / Math.abs(item.cost_cents) * 100 : null;
+const holdingWeight = (item, portfolio) => portfolio.holdings_cents > 0 && item.eur_cents != null ?
+    item.eur_cents / portfolio.holdings_cents * 100 : null;
+
 export function holdings(portfolio, sort) {
+    const sortValue = item => sort === "return" ? holdingReturn(item) :
+        sort === "weight" ? holdingWeight(item, portfolio) : item[sort];
     const rows = [...portfolio.holdings].sort((a, b) => sort === "name"
-        ? a.name.localeCompare(b.name) : (b[sort] ?? -Infinity) - (a[sort] ?? -Infinity));
+        ? (a.symbol || a.name).localeCompare(b.symbol || b.name)
+        : (sortValue(b) ?? -Infinity) - (sortValue(a) ?? -Infinity));
     if (!rows.length) return empty("No open positions in the latest detailed valuation.");
-    return `<ul class="income-list investment-list">${rows.map(item => `
-        <li><button type="button" class="income-row income-source-row" data-holding="${escape(item.conid)}">
-            <span class="income-row-text"><strong>${escape(item.symbol || item.conid)}</strong>
-                <small>${escape(item.name)} · ${escape(item.asset)} · ${escape(item.exchange)} · ${escape(item.currency)}</small>
-                <small>${escape(item.quantity)} shares · Avg ${original(item.average,item.currency)} · Price ${original(item.price,item.currency)}</small>
-            </span>
-            <span class="income-source-value"><strong>${euro(item.eur_cents)}</strong>
-                <small>Unrealized ${euro(item.unrealized_cents)} · ${pct(item.cost_cents > 0 && item.unrealized_cents != null ? item.unrealized_cents / item.cost_cents * 100 : null)}</small>
-                <small>Weight ${pct(portfolio.portfolio_cents > 0 && item.eur_cents != null ? item.eur_cents / portfolio.portfolio_cents * 100 : null)}</small>
-            </span>
-        </button></li>`).join("")}</ul>`;
+    return `<table class="investment-holdings"><thead><tr><th>Instrument</th><th>Market value</th>
+        <th>Unrealized P&amp;L</th><th title="Share of total holdings market value, excluding cash">Allocation</th>
+        </tr></thead><tbody>${rows.map(item => {
+            const weight = holdingWeight(item, portfolio);
+            return `<tr><th scope="row"><button class="investment-holding-link" type="button" data-holding="${escape(item.conid)}">
+                <strong>${escape(item.symbol || item.conid)}</strong><small>${escape(item.name)}</small></button></th>
+                <td data-label="Market value">${euro(item.eur_cents)}</td>
+                <td data-label="Unrealized P&L">${euro(item.unrealized_cents)}<small>${pct(holdingReturn(item))}</small></td>
+                <td data-label="Allocation">${pct(weight)}${weight == null ? "" : `<progress aria-label="Allocation excluding cash" value="${Math.max(0, Math.min(100, weight))}" max="100"></progress>`}</td></tr>`;
+        }).join("")}</tbody></table>`;
 }
 
 export function holdingFacts(item, portfolio) {
@@ -107,7 +117,9 @@ export function holdingFacts(item, portfolio) {
         ["Reported price", original(item.price,item.currency)], ["Price date", dateLabel(portfolio.valuation_date)],
         ["Market value", euro(item.eur_cents)], ["Cost basis", original(item.cost,item.currency)],
         ["Unrealized P/L", euro(item.unrealized_cents)],
-        ["Weight", pct(portfolio.portfolio_cents > 0 && item.eur_cents != null ? item.eur_cents / portfolio.portfolio_cents * 100 : null)]
+        ["Unrealized return", pct(holdingReturn(item))],
+        ["Realized P/L YTD", euro(portfolio.ytd?.realized_by_holding.find(row => row.conid === item.conid)?.cents)],
+        ["Allocation excluding cash", pct(holdingWeight(item, portfolio))]
     ]);
 }
 

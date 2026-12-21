@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { covers, ytdMetrics } from "../src/lib/ibkr/analytics.mjs";
+
+const start = "2026-01-01";
+const closing = { date: "2026-02-28", nav_cents: 130_000 };
+const opening = { date: "2025-12-31", nav_cents: 100_000 };
+const coverage = [{ from_date: start, to_date: closing.date, warnings: 0 }];
+const activity = [
+    { date: "2026-01-30", type: "deposit", cents: 20_000 },
+    { date: closing.date, type: "withdrawal", cents: -5_000 },
+    { date: closing.date, type: "dividend", cents: 600 },
+    { date: closing.date, type: "tax", cents: -100 }
+];
+const calculate = overrides => ytdMetrics({ start, closing, opening, coverage, activity,
+    trades: [{ conid: "101", cents: 800, missing: 0 }, { conid: "102", cents: -300, missing: 0 }], ...overrides });
+
+test("YTD uses opening NAV, weighted cash flows, imported trade P&L and elapsed calendar months", () => {
+    const result = calculate();
+    assert.equal(result.deposits_cents, 20_000);
+    assert.equal(result.withdrawals_cents, 5_000);
+    assert.equal(result.net_cents, 15_000);
+    assert.equal(result.profit_cents, 15_000);
+    assert.ok(Math.abs(result.return_pct - 15000 / (100000 + 20000 * 29 / 59) * 100) < 1e-10);
+    assert.equal(result.realized_cents, 500);
+    assert.equal(result.net_dividends_cents, 500);
+    assert.equal(result.average_dividends_cents, 250);
+});
+
+test("YTD suppresses unverified figures for missing coverage, transfer ambiguity, FX or capital adjustments", () => {
+    assert.equal(calculate({ coverage: [] }).deposits_cents, null);
+    assert.equal(calculate({ opening: null }).profit_cents, null);
+    assert.equal(calculate({ opening: { ...opening, date: "2025-12-01" } }).return_pct, null);
+    assert.equal(calculate({ activity: [...activity, { date: start, type: "transfer_unclassified", cents: 10 }] }).net_cents, null);
+    assert.equal(calculate({ activity: [...activity, { date: start, type: "capital_adjustment", cents: 10 }] }).profit_cents, null);
+    assert.equal(calculate({ trades: [{ conid: "101", missing: 1, cents: null }] }).realized_cents, null);
+    assert.equal(calculate({ closing: { ...closing, date: "2025-12-31" } }).net_cents, null);
+    assert.equal(covers([{ from_date: start, to_date: "2026-01-31" },
+        { from_date: "2026-02-01", to_date: closing.date }], start, closing.date), true);
+});

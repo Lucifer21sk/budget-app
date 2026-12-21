@@ -1,3 +1,5 @@
+import { investmentAnalytics } from "./analytics.mjs";
+
 function sumComplete(rows, field) {
     if (!rows || rows.some(item => item[field] == null)) return null;
     return rows.reduce((total, item) => total + item[field], 0);
@@ -18,7 +20,7 @@ export async function brokerageBudget(db, userId, month) {
 export async function portfolioOverview(db, userId) {
     const [valuation, flows] = await db.batch([
         db.prepare(`
-            SELECT date,detail FROM ibkr_snapshots WHERE user_id=? ORDER BY date DESC LIMIT 1
+            SELECT date,nav_cents,detail FROM ibkr_snapshots WHERE user_id=? ORDER BY date DESC LIMIT 1
         `).bind(userId),
         db.prepare(`
             SELECT type,SUM(eur_cents) AS cents,COUNT(*)-COUNT(eur_cents) AS missing
@@ -35,6 +37,7 @@ export async function portfolioOverview(db, userId) {
         (snapshot.cash?.length ? sumComplete(snapshot.cash, "eur_cents") : null);
     const contributions = sumComplete(flows.results.map(flow => ({ cents: flow.missing ? null : flow.cents })), "cents");
     return {
+        ytd: await investmentAnalytics(db, userId, row),
         valuation_date: row.date, portfolio_cents: snapshot.nav_cents, holdings_cents: positions,
         cash_cents: cash, net_contributions_cents: contributions,
         deposits_cents: flows.results.find(item => item.type === "deposit" && !item.missing)?.cents ??

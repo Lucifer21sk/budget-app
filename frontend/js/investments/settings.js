@@ -1,3 +1,4 @@
+import { dateLabel } from "../shared/format.js";
 import { localDateKey } from "../month-navigation.js";
 import { escapeHTML as escape } from "../shared/format.js";
 
@@ -61,18 +62,20 @@ export function connectScreen(connection, { github = false, ready = false } = {}
         </form>`;
 }
 
-export function showSettings(dialog, connection, { save, replace, disconnect, backfill, github = false }) {
-    const view = dialog.show("IBKR settings", `
-        <p class="income-muted">Changing the budget tracking date changes historical personal budgets.
-            It does not change imported transactions or portfolio valuations.</p>
+export function settingsActions(github) {
+    return `
         <div class="income-actions">
             <button type="button" class="secondary-button" data-settings="edit">Edit settings</button>
             ${github ? "" : '<button type="button" class="secondary-button" data-settings="replace">Replace token or valuation query</button>'}
             <button type="button" class="secondary-button" data-settings="history">Backfill history</button>
             <button type="button" class="delete-confirm-button" data-settings="disconnect">Disconnect</button>
-        </div>`);
+        </div>`;
+}
+
+export function bindSettingsActions(view, dialog, connection, { save, replace, disconnect, backfill, github = false }) {
     view.body.querySelector('[data-settings="edit"]').onclick = () => dialog.form("Synchronization settings",
-        connectionFields(connection, { lockQuery:true, github }), "Save settings", data => save(connectionData(data)));
+        connectionFields(connection, { lockQuery:true, github }), "Save settings", data => save(connectionData(data)),
+        { before: '<p class="income-muted">Budget tracking start affects the personal budget, not investment returns.</p>' });
     if (!github) view.body.querySelector('[data-settings="replace"]').onclick = () => dialog.form("Replace Flex credentials",
         connectionFields(connection, { token:true }), "Validate and replace", data => replace(connectionData(data)));
     view.body.querySelector('[data-settings="history"]').onclick = () => dialog.form("Backfill IBKR history",
@@ -85,4 +88,38 @@ export function showSettings(dialog, connection, { save, replace, disconnect, ba
         github ? "This stops GitHub synchronization. Imported records and your GitHub secrets are retained." :
             "This removes the stored token and stops synchronization. Imported data and historical budget entries are retained.",
         "Disconnect", disconnect);
+}
+
+export function connectionDetails(state, jobs, latest, github, { stamp, jobStatus }) {
+    const connection = state?.connection;
+        const expiry = connection?.token_expires ? dateLabel(connection.token_expires) : "Not provided by IBKR";
+        const coverage = state?.coverage ?? [];
+        const latestReport = latest?.report_date ?? jobs.find(job => job.report_date)?.report_date;
+        return `<header class="income-section-heading"><h3>${connection?.connected ? "Interactive Brokers connected" : "Interactive Brokers not connected"}</h3>
+            ${latest ? `<span>${escape(jobStatus(latest))}</span>` : ""}</header>
+            <dl class="investment-facts">
+              <div><dt>Provider</dt><dd>${github ? "GitHub Actions" : "Direct Flex"}</dd></div>
+              <div><dt>Last successful import</dt><dd>${escape(stamp(connection?.last_success))}</dd></div>
+              <div><dt>Latest valuation</dt><dd>${state?.portfolio?.valuation_date ? dateLabel(state.portfolio.valuation_date) : "—"}</dd></div>
+              <div><dt>Latest report</dt><dd>${latestReport ? dateLabel(latestReport) : "—"}</dd></div>
+              ${latest?.effective_from ? `<div><dt>IBKR request range</dt><dd>${dateLabel(latest.effective_from)}–${dateLabel(latest.effective_to)}</dd></div>` : ""}
+              <div><dt>Automatic sync</dt><dd>${connection?.connected && connection.auto_sync ? "On" : "Off"}</dd></div>
+              ${connection?.connected && connection.auto_sync ? `<div><dt>Next expected sync</dt><dd>${escape(stamp(connection.next_sync))}</dd></div>` : ""}
+              <div><dt>Token expiry</dt><dd>${expiry}</dd></div>
+            </dl>
+            ${latest?.error ? `<p class="form-error">${escape(latest.error)}</p>` : ""}
+            ${coverage.length ? `<details><summary>Imported periods and coverage</summary>
+                <p class="income-muted">Imported ranges do not prove complete account history. Review gaps and unclassified records before using totals.</p>
+                <ul>${coverage.map(range => `<li>${dateLabel(range.from_date)}–${dateLabel(range.to_date)} · ${range.warnings} incomplete or unclassified records</li>`).join("")}</ul></details>` : ""}
+            ${jobs.length ? `<details><summary>Synchronization history</summary><ul>${jobs.map(job => `<li>
+                ${escape(job.kind)} · ${escape(jobStatus(job))} · ${escape(job.trigger_source ?? "manual")} · ${escape(stamp(job.started_at))}–${escape(stamp(job.completed_at))} ·
+                ${job.imported} imported, ${job.updated} updated, ${job.duplicates} duplicates
+                ${job.report_date ? ` · Report ${dateLabel(job.report_date)}` : ""}
+                ${job.requested_from ? ` · Selected ${dateLabel(job.requested_from)}–${dateLabel(job.requested_to)}` : ""}
+                ${job.effective_from ? ` · IBKR range ${dateLabel(job.effective_from)}–${dateLabel(job.effective_to)}` : ""}
+                ${job.imported_from ? ` · Returned ${dateLabel(job.imported_from)}–${dateLabel(job.imported_to)}` : ""}
+                ${job.imported_from && (job.imported_from > job.requested_from || job.imported_to < job.requested_to)
+                    ? " · IBKR returned only part of the selected range" : ""}
+                ${/^[1-9]\d{0,19}$/.test(job.workflow_run ?? "") ? ` · <a href="https://github.com/Lucifer21sk/budget-app/actions/runs/${job.workflow_run}" target="_blank" rel="noopener noreferrer">Workflow run</a>` : ""}
+                ${job.error ? ` · ${escape(job.error)}` : ""}</li>`).join("")}</ul></details>` : ""}`;
 }

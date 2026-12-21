@@ -1,8 +1,7 @@
-import { localDateKey, shiftMonth } from "../month-navigation.js";
-import { dateLabel, escapeHTML as escape } from "../shared/format.js";
-import { euro, pct } from "./views.js";
+import { monthLabel, shiftMonth } from "../month-navigation.js";
+import { dateLabel } from "../shared/format.js";
+import { euro } from "./views.js";
 
-const palette = ["#4285d4","#9164d8","#16a36a","#d98a35","#db4590","#0891b2","#64748b","#e05252"];
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(`--${key}`).trim();
 const chartOptions = { responsive: true, maintainAspectRatio: false, animation: false };
 const currencyTooltip = item => `${item.dataset.label}: ${euro(item.raw === null ? null : item.raw * 100)}`;
@@ -42,9 +41,34 @@ function formatData(type, labels, datasets) {
     } };
 }
 
-function between(date, period) {
-    if (period === "all") return true;
-    return date.slice(0, 7) >= shiftMonth(localDateKey().slice(0, 7), period === "6" ? -5 : -11);
+function nextDate(date) {
+    return new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10);
+}
+
+function covered(ranges, from, to) {
+    if (from > to) return true;
+    for (const range of ranges) {
+        if (range.warnings || range.to_date < from) continue;
+        if (range.from_date > from) return false;
+        if (range.to_date >= to) return true;
+        from = nextDate(range.to_date);
+    }
+    return false;
+}
+
+function firstMonth(period, overview) {
+    if (period === "all") return "";
+    if (period === "ytd") return overview?.ytd?.start.slice(0, 7) ?? "";
+    return shiftMonth(overview.valuation_date.slice(0, 7), 1 - Number(period));
+}
+
+function firstPortfolioDate(period, overview) {
+    if (period === "all") return "";
+    if (period === "ytd") return overview.ytd?.start ?? "";
+    const month = shiftMonth(overview.valuation_date.slice(0, 7), -Number(period));
+    const nextMonth = Date.parse(shiftMonth(month, 1) + "-01");
+    const lastDay = new Date(nextMonth - 86_400_000).getUTCDate();
+    return `${month}-${String(Math.min(lastDay, Number(overview.valuation_date.slice(8)))).padStart(2, "0")}`;
 }
 
 const euros = value => value == null ? null : value / 100;
@@ -52,59 +76,74 @@ const euros = value => value == null ? null : value / 100;
 export function mountInvestmentCharts(page) {
     const portfolioPanel = page.querySelector("[data-portfolio-chart]");
     const dividendPanel = page.querySelector("[data-dividend-chart]");
-    const allocationPanel = page.querySelector("[data-allocation-chart]");
     const portfolio = plot(portfolioPanel);
     const dividend = plot(dividendPanel);
-    const allocation = plot(allocationPanel);
     let data;
     let overview;
+    let coverage = [];
 
     function renderPortfolio() {
-        const period = portfolioPanel.querySelector("select").value;
-        const points = data?.history.filter(point => between(point.date, period)) ?? [];
-        portfolio.draw(points.some(item => item.nav_cents != null || item.contributions_cents != null)
-            ? formatData("line", points.map(point => dateLabel(point.date)), [
-                { label:"Portfolio value", data:points.map(point => euros(point.nav_cents)), borderColor:color("blue"), spanGaps:false },
-                { label:"Imported net contributions", data:points.map(point => euros(point.contributions_cents)),
-                    borderColor:color("purple"), spanGaps:false }
-            ]) : null);
+        const first = firstPortfolioDate(portfolioPanel.querySelector("select").value, overview);
+        const points = data?.history.filter(point => point.date >= first) ?? [];
+        const labels = [], series = [];
+        for (const [index, point] of points.entries()) {
+            if (index && !covered(coverage, nextDate(points[index - 1].date), point.date)) {
+                labels.push("");
+                series.push(null);
+            }
+            labels.push(dateLabel(point.date));
+            series.push(euros(point.nav_cents));
+        }
+        portfolio.draw(series.some(value => value != null) ? formatData("line", labels, [{
+            label: "Portfolio value", data: series, borderColor: color("blue"), pointRadius: 0,
+            pointHoverRadius: 4, spanGaps: false, fill: true,
+            backgroundColor: ({ chart }) => {
+                if (!chart.chartArea) return "transparent";
+                const gradient = chart.ctx.createLinearGradient(0, chart.chartArea.top, 0, chart.chartArea.bottom);
+                gradient.addColorStop(0, "rgba(66,133,212,0.22)");
+                gradient.addColorStop(1, "rgba(66,133,212,0)");
+                return gradient;
+            }
+        }]) : null);
     }
 
     function renderDividends() {
-        const period = dividendPanel.querySelector("select").value;
+        const end = overview.valuation_date;
         const byMonth = new Map();
         for (const item of data?.activity ?? []) {
-            if (!between(item.month, period) || !["dividend","tax"].includes(item.type)) continue;
+            if (!["dividend", "tax"].includes(item.type)) continue;
             if (!byMonth.has(item.month)) byMonth.set(item.month, {});
             byMonth.get(item.month)[item.type] = item.missing ? null : item.cents;
         }
-        const entries = [...byMonth];
-        dividend.draw(entries.length ? formatData("bar", entries.map(([month]) => month), [
-            { label:"Gross dividends", data:entries.map(([, item]) => euros(item.dividend)), backgroundColor:color("accent") },
-            { label:"Imported withholding", data:entries.map(([, item]) => euros(item.tax)), backgroundColor:color("danger") }
+        const first = firstMonth(dividendPanel.querySelector("select").value, overview) ||
+            [coverage[0]?.from_date?.slice(0, 7), [...byMonth.keys()][0], end.slice(0, 7)].filter(Boolean).sort()[0];
+        const entries = [];
+        for (let month = first; month <= end.slice(0, 7); month = shiftMonth(month, 1)) {
+            const monthEnd = new Date(Date.parse(shiftMonth(month, 1) + "-01") - 86_400_000).toISOString().slice(0, 10);
+            const complete = covered(coverage, month + "-01", monthEnd < end ? monthEnd : end);
+            const row = byMonth.get(month) ?? {};
+            const value = key => Object.hasOwn(row, key) ? euros(row[key]) : complete ? 0 : null;
+            entries.push([monthLabel(month, true), value("dividend"), value("tax")]);
+        }
+        dividend.draw(entries.some(([, a, b]) => a != null || b != null) ? formatData("bar", entries.map(([label]) => label), [
+            { label:"Gross dividends", data:entries.map(([, gross]) => gross), backgroundColor:color("accent"), maxBarThickness:32 },
+            { label:"Imported withholding", data:entries.map(([, , tax]) => tax), backgroundColor:color("danger"), maxBarThickness:32 }
         ]) : null);
     }
 
-    function renderAllocation() {
-        const items = (overview?.holdings ?? []).filter(item => item.eur_cents > 0)
-            .map(item => ({ label: `${item.symbol} · ${item.name}`, value: item.eur_cents }));
-        if (overview?.cash_cents > 0) items.push({ label:"Brokerage cash", value:overview.cash_cents });
-        const total = items.reduce((sum,item) => sum+item.value,0);
-        allocationPanel.querySelector("ul").innerHTML = items.map((item,index) => `<li>
-            <span class="investment-swatch" style="background:${palette[index % palette.length]}"></span>
-            <span>${escape(item.label)}</span><strong>${euro(item.value)} · ${pct(item.value / total * 100)}</strong></li>`).join("");
-        allocation.draw(items.length ? { type:"doughnut", data: {
-            labels:items.map(item => item.label), datasets:[{ data:items.map(item => item.value),
-                backgroundColor:items.map((_,index) => palette[index % palette.length]), borderColor:color("bg-card") }]
-        }, options: { ...chartOptions, plugins:{ legend:{ display:false },
-            tooltip:{ callbacks:{ label:item => `${item.label}: ${euro(item.raw)}` } } } } } : null);
-    }
-    portfolioPanel.querySelector("select").addEventListener("change", renderPortfolio);
-    dividendPanel.querySelector("select").addEventListener("change", renderDividends);
+    const portfolioSelect = portfolioPanel.querySelector("select");
+    const dividendSelect = dividendPanel.querySelector("select");
+    portfolioSelect.addEventListener("change", renderPortfolio);
+    dividendSelect.addEventListener("change", renderDividends);
     return {
-        set(next, details) { overview = next; data = details; this.render(); },
-        render() { renderPortfolio(); renderDividends(); renderAllocation(); },
-        destroy() { portfolio.destroy(); dividend.destroy(); allocation.destroy(); }
+        set(next, details, ranges) { overview = next; data = details; coverage = ranges ?? []; this.render(); },
+        render() { if (overview) { renderPortfolio(); renderDividends(); } },
+        destroy() {
+            portfolioSelect.removeEventListener("change", renderPortfolio);
+            dividendSelect.removeEventListener("change", renderDividends);
+            portfolio.destroy();
+            dividend.destroy();
+        }
     };
 }
 

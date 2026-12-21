@@ -26,12 +26,89 @@
     flex-wrap: wrap;
 }
 
-.investment-setup {
-    width: min(100%, 760px);
+.investment-header-actions,
+[data-connection-status] {
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 
-.investment-setup > * + * {
+[data-connection-status] {
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.investment-status-dot {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 8px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+}
+
+.investment-status-dot.connected { background: var(--accent); }
+.investment-status-dot.disconnected { background: var(--danger); }
+.investment-status-dot.attention { background: var(--orange, #c06b21); }
+
+.investment-gear {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    flex-shrink: 0;
+}
+
+.investment-gear svg { width: 18px; height: 18px; }
+
+.investment-metric {
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+}
+
+.investment-metric-value { font-size: clamp(17px, 2.5vw, 24px); }
+.investment-metric small,
+.investment-holdings small,
+[data-holdings-total] { display: block; color: var(--text-secondary); }
+.investment-net { border-top: 1px solid var(--border-color); margin-top: 5px; padding-top: 5px; }
+.investment-neutral { color: var(--text-secondary); background: var(--bg-main); }
+
+.investment-holdings {
+    width: 100%;
+    border-collapse: collapse;
     margin-top: 12px;
+    text-align: left;
+}
+
+.investment-holdings :is(th,td) {
+    padding: 10px 8px;
+    border-bottom: 1px solid var(--border-color);
+    overflow-wrap: anywhere;
+}
+
+.investment-holding-link {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.investment-holdings progress {
+    display: block;
+    width: min(100%, 78px);
+    height: 6px;
+    margin-top: 4px;
+    accent-color: var(--blue);
+}
+
+[data-ibkr-details] details {
+    margin-top: 12px;
+    overflow-wrap: anywhere;
 }
 
 .investment-facts {
@@ -54,42 +131,6 @@
 
 .investment-facts small {
     display: block;
-}
-
-.investment-allocation {
-    display: grid;
-    grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
-    align-items: center;
-    gap: 14px;
-}
-
-.investment-allocation .income-chart-frame {
-    height: 240px;
-}
-
-.investment-allocation .income-empty {
-    grid-column: 1 / -1;
-}
-
-.investment-legend {
-    padding: 0;
-    list-style: none;
-}
-
-.investment-legend li {
-    display: grid;
-    grid-template-columns: 10px minmax(0, 1fr) auto;
-    gap: 8px;
-    align-items: center;
-    margin: 6px 0;
-    font-size: 13px;
-    overflow-wrap: anywhere;
-}
-
-.investment-swatch {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
 }
 
 .investment-list .income-source-value {
@@ -120,8 +161,26 @@
     .investments-page .investment-cards {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .investment-allocation {
-        grid-template-columns: minmax(0, 1fr);
+    .investment-holdings :is(tbody, th, td) { display: block; }
+    .investment-holdings tbody tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        border-bottom: 1px solid var(--border-color);
+        padding: 8px 0;
+    }
+    .investment-holdings :is(th, td) { border: 0; padding: 5px; }
+    .investment-holdings thead {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+    }
+    .investment-holdings td::before {
+        content: attr(data-label);
+        color: var(--text-secondary);
+        font-size: 12px;
+        display: block;
     }
 }
 
