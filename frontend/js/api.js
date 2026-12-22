@@ -88,6 +88,10 @@ export function getDashboard(month, monthlyOnly = false) {
     return apiRequest(month ? `${path}?month=${encodeURIComponent(month)}` : path);
 }
 
+export function getDashboardDevelopment() {
+    return apiRequest("/api/finance/dashboard/development");
+}
+
 
 /* ========================================
    INCOME

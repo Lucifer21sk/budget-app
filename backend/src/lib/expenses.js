@@ -56,12 +56,18 @@ export async function sourceAt(db, userId, id, date) {
 }
 
 export async function receivedIncome(db, userId, month, cache = new Map()) {
-    const { results } = await db.prepare(`
-        SELECT currency, amount_cents FROM income_transactions
-        WHERE user_id=? AND income_date BETWEEN ? AND ?
-    `).bind(userId, `${month}-01`, `${month}-31`).all();
+    const { results } = await incomeReceipts(db, userId, `${month}-01`, `${month}-31`).all();
+    return incomeInEur(results, cache);
+}
+
+export const incomeReceipts = (db, userId, start, end) => db.prepare(`
+    SELECT substr(income_date,1,7) AS month, currency, amount_cents FROM income_transactions
+    WHERE user_id=? AND income_date BETWEEN ? AND ?
+`).bind(userId, start, end);
+
+export async function incomeInEur(receipts, cache) {
     let income = 0;
-    for (const payment of results) {
+    for (const payment of receipts) {
         income += convertToEur(payment.amount_cents, (await getEurRate(payment.currency, cache)).rate);
     }
     return income;
@@ -84,22 +90,31 @@ export async function monthlyExpenses(db, userId, month, income, cache = new Map
         ])
     ]);
     const occurrences = fixedOccurrences(versions.results, scheduled.results, month);
-    const savingsByCurrency = new Map();
-    for (const { currency, cents } of savings.results) {
-        savingsByCurrency.set(currency, (savingsByCurrency.get(currency) ?? 0) + cents);
-    }
-    let savings_cents = 0;
-    for (const [currency, cents] of savingsByCurrency) {
-        if (cents !== 0) savings_cents += convertToEur(cents, (await getEurRate(currency, cache)).rate);
-    }
+    const savings_cents = await savingsInEur(savings.results, cache);
     return {
-        ...expenseTotals(occurrences, everyday.results, income - brokerage.transfer_cents - savings_cents),
+        ...budgetTotals(occurrences, everyday.results, income, savings_cents, brokerage.transfer_cents),
         savings_cents,
         brokerage_transfer_cents: brokerage.transfer_cents,
         brokerage_unconverted: brokerage.unconverted,
         brokerage_unclassified: brokerage.unclassified,
         occurrences, everyday: everyday.results, paid: actual.results
     };
+}
+
+export function budgetTotals(occurrences, everyday, income, savings, brokerage) {
+    return expenseTotals(occurrences, everyday, income - brokerage - savings);
+}
+
+export async function savingsInEur(movements, cache) {
+    const savingsByCurrency = new Map();
+    for (const { currency, cents } of movements) {
+        savingsByCurrency.set(currency, (savingsByCurrency.get(currency) ?? 0) + cents);
+    }
+    let savings_cents = 0;
+    for (const [currency, cents] of savingsByCurrency) {
+        if (cents !== 0) savings_cents += convertToEur(cents, (await getEurRate(currency, cache)).rate);
+    }
+    return savings_cents;
 }
 
 export async function expenseDevelopment(db, userId, end) {

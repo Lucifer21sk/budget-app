@@ -11,7 +11,7 @@ export function firstPortfolioDate(period, overview) {
     return `${month}-${String(Math.min(lastDay, Number(overview.valuation_date.slice(8)))).padStart(2, "0")}`;
 }
 
-export function valuationSeries(history, first, breakOnMissingDates = true) {
+export function valuationSeries(history, first) {
     const series = [];
     for (const point of history) {
         if (point.date < first) continue;
@@ -19,7 +19,7 @@ export function valuationSeries(history, first, breakOnMissingDates = true) {
         const previous = series.at(-1);
         // A week accommodates routine closures without joining prolonged gaps.
         // A null marker breaks the line; it is not an estimated valuation.
-        if (breakOnMissingDates && previous?.y != null && x - previous.x > 7 * day) {
+        if (previous?.y != null && x - previous.x > 7 * day) {
             series.push({ x: previous.x + day, y: null });
         }
         series.push({ x, y: Number.isFinite(point.nav_cents) ? point.nav_cents / 100 : null });

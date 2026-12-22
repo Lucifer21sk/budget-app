@@ -62,7 +62,7 @@ try {
     await until(()=>show("#available-money"),"signed-in dashboard");
     await until(()=>evaluate('document.querySelector("#available-money")?.textContent.includes("€")'), "empty dashboard");
     assert.equal(await evaluate('document.querySelector("[data-payments]").textContent.includes("No pending payments")'), true);
-    assert.equal(await evaluate('document.querySelector("[data-assets-chart] [role=status]").textContent.includes("No reliable")'), true);
+    await until(()=>evaluate('document.querySelector("[data-development-chart] [role=status]").textContent.includes("No monthly financial activity")'), "empty chart");
 
     await evaluate(`(async () => {
         const original = window.fetch;
@@ -94,6 +94,10 @@ try {
         await request("fixed-expenses", {
             name: "Recurring bill", categoryId: setup.categories[0].id, amountCents: 1000, startDate: offset(1), frequency: "weekly"
         });
+        const past = offset(-40);
+        await request("everyday-expenses", {
+            description: "Historical bill", categoryId: setup.categories[0].id, amountCents: 5000, expenseDate: past
+        });
         const expected = await request("expenses?month=" + first.slice(0, 7));
         const normal = await request("dashboard?month=" + first.slice(0, 7));
         if (normal.available_money_cents !== expected.available_cents || normal.savings_transfer_cents !== -1000) {
@@ -109,13 +113,13 @@ try {
             await new Promise(resolve => setTimeout(resolve, 200));
             if (failure) return Response.json({ error: "Fixture failure" }, { status: 503 });
             const response = await original(input, config);
-            if (path.endsWith("/month") || !response.ok) return response;
+            if (path !== root + "dashboard" || !response.ok) return response;
             const data = await response.json();
             const portfolio = [-205, -31, -8, -5, -2, -1].map((days, index) =>
                 ({ date: offset(days), nav_cents: 190000 + index * 2000 }));
             data.assets = {
                 ...data.assets, total_cents: 207000, valuation_date: offset(-1), tracks_brokerage: true,
-                history: portfolio.map(point => ({ ...point, nav_cents: point.nav_cents + 7000 })),
+
                 portfolio_history: portfolio
             };
             data.investments = { portfolio_cents: 200000, valuation_date: offset(-1),
@@ -127,8 +131,8 @@ try {
     await until(()=>show(".income-page"),"Income page");
     await evaluate('location.hash="dashboard"');
     await until(()=>evaluate('document.querySelector(".dash-load")?.textContent.includes("Loading")'), "loading state");
-    const graph = 'Chart.getChart(document.querySelector("[data-assets-chart] canvas"))';
-    await until(()=>evaluate(`Boolean(window.Chart && ${graph})`), "tracked assets chart");
+    const graph = 'Chart.getChart(document.querySelector("[data-development-chart] canvas"))';
+    await until(()=>evaluate(`Boolean(window.Chart && ${graph})`), "monthly financial development chart");
     assert.equal(await evaluate('Object.keys(Chart.instances).length'), 2);
     assert.equal(await evaluate('document.querySelector("[data-savings-overview] [role=progressbar]").getAttribute("aria-valuenow")'), "14.0");
     assert.equal(await evaluate('document.querySelector("[data-investment-overview]").textContent.includes("Modified Dietz")'), true);
@@ -138,7 +142,7 @@ try {
     assert.equal(await evaluate('document.querySelector(".dash-flow .dash-left").style.getPropertyValue("--width") !== ""'), true);
 
     const changePeriod = value => evaluate(`(() => {
-        const select = document.querySelector("[data-assets-chart] select");
+        const select = document.querySelector("[data-development-chart] select");
         select.value = ${JSON.stringify(value)};
         select.dispatchEvent(new Event("change"));
     })()`);
@@ -146,7 +150,10 @@ try {
         await cmd("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width===390 });
         for (const theme of ["light", "dark"]) {
             if (await evaluate("document.documentElement.dataset.theme") !== theme) await click("#theme-toggle");
-            for (const value of ["1","3","6","ytd","12","all"]) await changePeriod(value);
+                        for (const [value, count] of [["3",3],["6",6],["12",12],["all",null]]) {
+                await changePeriod(value);
+                if (count) assert.equal(await evaluate(`${graph}.data.labels.length`), count);
+            }
             assert.equal(await evaluate('Object.keys(Chart.instances).length'), 2);
             assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
             assert.equal(await evaluate(`(() => {
@@ -167,12 +174,13 @@ try {
                 const last = chart.getDatasetMeta(0).data.length - 1;
                 chart.tooltip.setActiveElements([{datasetIndex: 0, index: last}], {x: 100, y: 100});
                 chart.update();
-                return chart.tooltip.body[0].lines[0].includes("€") && chart.data.datasets[0].data.some(item => item.y === null);
-            })()`), true, "EUR tooltip and explicit chart gap");
+                return chart.tooltip.body[0].lines[0].includes("€") && chart.data.datasets[2].data.some(value => value < 0) && chart.scales.y.min < 0;
+            })()`), true, "EUR tooltip and negative budget axis");
         }
     }
 
     const requests = await evaluate("dashboardFixture.calls()");
+    const datasetBefore = await evaluate(`JSON.stringify(${graph}.data)`);
     await click('[data-month=previous]');
     await until(()=>evaluate('document.querySelector(".dash-load")?.textContent === ""'), "previous month");
     await click('[data-month=next]');
@@ -182,7 +190,8 @@ try {
     await click('[data-month=today]');
     await until(()=>evaluate('document.querySelector(".dash-load")?.textContent === ""'), "today");
     assert.equal(await evaluate("dashboardFixture.calls()"), requests + 4);
-    assert.equal(await evaluate('document.querySelector("[data-assets-chart] select").value'), "all");
+    assert.equal(await evaluate(`JSON.stringify(${graph}.data)`), datasetBefore);
+    assert.equal(await evaluate('document.querySelector("[data-development-chart] select").value'), "all");
     for (const [selector, hash, page] of [
         ['[data-payments] a[href="#income"]', "#income", ".income-page"],
         ['[data-payments] a[href="#expenses"]', "#expenses", ".expenses-page"],
@@ -202,6 +211,13 @@ try {
     await evaluate("dashboardFixture.fail(false)");
     await click(".dash-retry");
     await until(()=>evaluate('document.querySelector(".dash-load")?.textContent === ""'), "retry success");
+    await evaluate('location.hash="income"');
+    await until(()=>show(".income-page"), "leave chart");
+    await evaluate('dashboardFixture.fail(true); location.hash="dashboard"');
+    await until(()=>show("[data-development-retry]"), "independent chart error");
+    await evaluate("dashboardFixture.fail(false)");
+    await click("[data-development-retry]");
+    await until(()=>evaluate(`Boolean(${graph})`), "chart retry success");
     assert.deepEqual([...seen], [origin]);
     console.log("Passed: local Chromium Dashboard, 1440px and 390px, light/dark, real budgeting and recurrence endpoints, synthetic NAV, periods, tooltips, navigation, cleanup, loading, empty and retry.");
 } finally {

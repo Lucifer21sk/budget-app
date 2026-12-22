@@ -1,43 +1,19 @@
 import { fixedOccurrences } from "./expense-allocation.mjs";
 import { loadVersions } from "./expenses.js";
 import { monthlyPayments } from "./income.js";
-import { savingsBalances, savingsMovements } from "./savings.js";
+import { savingsBalances } from "./savings.js";
 import { portfolioOverview } from "./ibkr/portfolio.mjs";
 import { convertToEur, getEurRate } from "./currency.js";
 
 const day = 86_400_000;
 const offset = (date, days) => new Date(Date.parse(date) + days * day).toISOString().slice(0, 10);
 
-// Each brokerage observation is joined to the savings ledger as of that day.
-// Neither brokerage cash nor transfers are added as a separate asset.
-export function trackedHistory(movements, valuations, tracksBrokerage, today) {
-    let balance = 0;
-    let index = 0;
-    const foreign = new Map();
-    const ledger = movements.filter(row => row.date <= today);
-    if (!tracksBrokerage && !ledger.length) return [];
-    const dates = tracksBrokerage ? valuations : [...new Set([...ledger.map(row => row.date), today])]
-        .map(date => ({ date, nav_cents: 0 }));
-    return dates.map(({ date, nav_cents }) => {
-        while (ledger[index]?.date <= date) {
-            const row = ledger[index++];
-            if (row.currency === "EUR") balance += row.cents;
-            else foreign.set(row.currency, (foreign.get(row.currency) ?? 0) + row.cents);
-        }
-        return {
-            date,
-            nav_cents: nav_cents == null || [...foreign.values()].some(Boolean) ? null : nav_cents + balance
-        };
-    });
-}
-
-export async function dashboardAssets(db, userId, today, rates = new Map()) {
-    const [portfolio, [balances, movements, valuations, connection]] = await Promise.all([
+export async function dashboardAssets(db, userId, rates = new Map()) {
+    const [portfolio, [balances, valuations, connection]] = await Promise.all([
         portfolioOverview(db, userId),
         db.batch([
             savingsBalances(db, userId),
-            savingsMovements(db, userId),
-            db.prepare("SELECT date,nav_cents FROM ibkr_snapshots WHERE user_id=? ORDER BY date").bind(userId),
+            db.prepare("SELECT date,nav_cents FROM ibkr_snapshots WHERE user_id=? ORDER BY date DESC LIMIT 90").bind(userId),
             db.prepare("SELECT 1 FROM ibkr_connections WHERE user_id=?").bind(userId)
         ])
     ]);
@@ -73,8 +49,7 @@ export async function dashboardAssets(db, userId, today, rates = new Map()) {
         assets: {
             total_cents: partial && nav == null && !balancesByCurrency.has("EUR") && !converted ? null : total + (nav ?? 0),
             partial, tracks_brokerage: tracksBrokerage, valuation_date: portfolio?.valuation_date ?? null,
-            history: trackedHistory(movements.results, valuations.results, tracksBrokerage, today),
-            portfolio_history: valuations.results.slice(-90)
+            portfolio_history: valuations.results.reverse()
         }
     };
 }

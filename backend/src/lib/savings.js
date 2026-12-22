@@ -10,12 +10,11 @@ export function savingsBalances(db, userId) {
 }
 
 export function savingsMovements(db, userId, start, end) {
-    const range = start ? "AND t.transaction_date BETWEEN ? AND ?" : "";
     return db.prepare(`
-        SELECT t.transaction_date AS date, g.currency,
+        SELECT substr(t.transaction_date,1,7) AS month, g.currency,
             SUM(CASE t.transaction_type WHEN 'deposit' THEN t.amount_cents
                 WHEN 'withdrawal' THEN -t.amount_cents END) AS cents
         FROM savings_transactions t JOIN savings_goals g ON g.id = t.goal_id AND g.user_id = t.user_id
-        WHERE t.user_id = ? ${range} GROUP BY t.transaction_date, g.currency ORDER BY t.transaction_date
-    `).bind(userId, ...(start ? [start, end] : []));
+        WHERE t.user_id = ? AND t.transaction_date BETWEEN ? AND ? GROUP BY month, g.currency
+    `).bind(userId, start, end);
 }

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { requireAuth } from "../middleware/require-auth.js";
 import { dashboardAssets, upcomingPayments } from "../lib/dashboard.mjs";
 import { monthlyExpenses, receivedIncome } from "../lib/expenses.js";
+import { monthlyDevelopment } from "../lib/monthly-development.mjs";
 import { todayKey, validMonth } from "../lib/income.js";
 
 const dashboard = new Hono();
@@ -36,7 +37,7 @@ async function respond(c, includeOverview) {
         const monthly = monthlySummary(db, userId, month, rates);
         if (!includeOverview) return c.json(await monthly);
         const [summary, overview, payments] = await Promise.all([
-            monthly, dashboardAssets(db, userId, today, rates), upcomingPayments(db, userId, today)
+            monthly, dashboardAssets(db, userId, rates), upcomingPayments(db, userId, today)
         ]);
         return c.json({ ...summary, ...overview, payments, today });
     } catch {
@@ -46,5 +47,14 @@ async function respond(c, includeOverview) {
 
 dashboard.get("/", c => respond(c, true));
 dashboard.get("/month", c => respond(c, false));
+dashboard.get("/development", async c => {
+    const end = todayKey().slice(0, 7);
+    try {
+        const months = await monthlyDevelopment(c.env.DB, c.get("user").id, end);
+        return c.json({ end, months });
+    } catch {
+        return c.json({ error: "Could not load monthly financial development." }, 500);
+    }
+});
 
 export default dashboard;

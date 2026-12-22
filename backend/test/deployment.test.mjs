@@ -182,6 +182,13 @@ test("isolated production-mode Worker serves assets and permits exactly one priv
     assert.equal(selected.available_money_cents, expenses.available_cents);
     assert.equal(selected.brokerage_transfer_cents, expenses.brokerage_transfer_cents);
     assert.equal(selected.assets, undefined);
+    const development = await request("/api/finance/dashboard/development", { headers: { cookie } });
+    assert.equal(development.status, 200);
+    assert.deepEqual((await development.json()).months.at(-1), {
+        month, income_cents: dashboard.income.monthly_received_cents_eur,
+        expenses_cents: expenses.total_cents, available_cents: expenses.available_cents
+    });
+    assert.equal((await request("/api/finance/dashboard/development")).status, 401);
     assert.equal((await request("/api/finance/dashboard/month?month=2026-13", { headers: { cookie } })).status, 400);
     assert.equal((await request("/api/finance/dashboard/month")).status, 401);
     assert.match(privateData.headers.get("cache-control"), /no-store/);

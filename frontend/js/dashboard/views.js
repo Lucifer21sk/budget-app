@@ -31,15 +31,17 @@ export function layout() {
             </article>`).join("")}
         </div>
         <div class="dash-pair dash-development">
-            <section class="income-panel" data-assets-chart>
+            <section class="income-panel" data-development-chart>
                 <header class="dash-panel-header">
-                    <div><h2>Tracked assets development</h2><p class="dash-muted" data-coverage></p></div>
-                    <select aria-label="Tracked assets chart period">
-                        <option value="1">1M</option><option value="3">3M</option><option value="6" selected>6M</option>
-                        <option value="ytd">YTD</option><option value="12">1Y</option><option value="all">All</option>
+                    <h2>Monthly financial development</h2>
+                    <select aria-label="Financial development chart period">
+                        <option value="3">3M</option><option value="6" selected>6M</option>
+                        <option value="12">1Y</option><option value="all">All</option>
                     </select>
                 </header>
-                ${chart("Tracked assets in euros by date")}
+                ${chart("Monthly confirmed income, total expenses and available budget in euros")}
+                <p class="dash-muted" data-development-note></p>
+                <button class="secondary-button" type="button" data-development-retry hidden>Retry chart</button>
             </section>
             <section class="income-panel"><h2>Monthly cash flow</h2><div data-cash-flow></div></section>
         </div>

@@ -12,8 +12,10 @@ register(`data:text/javascript,${encodeURIComponent(`
             ? { ...context, format: "module" } : context);
     }
 `)}`, { data: new URL("../src/", import.meta.url).href });
-const { dashboardAssets, trackedHistory, upcomingPayments } = await import("../src/lib/dashboard.mjs");
+const { dashboardAssets, upcomingPayments } = await import("../src/lib/dashboard.mjs");
 const { monthlyExpenses, receivedIncome } = await import("../src/lib/expenses.js");
+
+const { monthlyDevelopment } = await import("../src/lib/monthly-development.mjs");
 
 function fixture(t) {
     const sqlite = new DatabaseSync(":memory:");
@@ -52,38 +54,23 @@ test("tracked assets count inactive savings and use total NAV without adding bro
           ('a','2026-01-07',22000,'{"nav_cents":22000,"cash_report_cents":7000,"holdings":[]}'),
           ('b','2026-01-07',90000,'{"nav_cents":90000}');
     `);
-    const a = await dashboardAssets(db, "a", "2026-01-07");
+    const a = await dashboardAssets(db, "a");
     assert.equal(a.assets.total_cents, 32000);
     assert.equal(a.savings.total_current_balance_cents, 10000);
     assert.equal(a.savings.active_count, 1);
     assert.deepEqual(a.savings.goals.map(goal => goal.name), ["Vacation"]);
-    assert.deepEqual(a.assets.history.map(point => point.nav_cents), [25000, null, 32000]);
-    const b = await dashboardAssets(db, "b", "2026-01-07");
+    assert.deepEqual(a.assets.portfolio_history.map(point => point.nav_cents), [20000, null, 22000]);
+    const b = await dashboardAssets(db, "b");
     assert.equal(b.assets.total_cents, 99000);
     sqlite.exec(`
         DELETE FROM ibkr_snapshots WHERE user_id='b';
         INSERT INTO ibkr_connections(user_id,account_id,query_id,tracking_start)
         VALUES ('b','FIXTURE','1','2026-01-01');
     `);
-    const partial = await dashboardAssets(db, "b", "2026-01-07");
+    const partial = await dashboardAssets(db, "b");
     assert.equal(partial.assets.total_cents, 9000);
     assert.equal(partial.assets.partial, true);
-    assert.deepEqual(partial.assets.history, []);
-});
-
-test("ledger history does not invent brokerage observations or non-EUR historical rates", () => {
-    const ledger = [
-        { date: "2025-12-30", cents: 10000, currency: "EUR" },
-        { date: "2026-01-02", cents: -4000, currency: "EUR" },
-        { date: "2026-01-03", cents: 2000, currency: "USD" },
-        { date: "2026-01-05", cents: -2000, currency: "USD" }
-    ];
-    assert.deepEqual(trackedHistory(ledger, [], true, "2026-01-07"), []);
-    assert.deepEqual(trackedHistory(ledger, [], false, "2026-01-07").map(point => point.nav_cents),
-        [10000, 6000, null, 6000, 6000]);
-    assert.deepEqual(trackedHistory(ledger, [
-        { date: "2025-12-31", nav_cents: 50000 }, { date: "2026-01-02", nav_cents: 54000 }
-    ], true, "2026-01-02").map(point => point.nav_cents), [60000, 60000]);
+    assert.deepEqual(partial.assets.portfolio_history, []);
 });
 
 test("monthly budget and payments use confirmed amounts, shared recurrence and signed transfers across years", async t => {
@@ -123,9 +110,32 @@ test("monthly budget and payments use confirmed amounts, shared recurrence and s
     assert.equal(budget.savings_cents, -3000);
     assert.equal(budget.brokerage_transfer_cents, -1000);
     assert.equal(budget.available_cents, 6300);
+    const history = await monthlyDevelopment(db, "a", "2026-03");
+    assert.deepEqual(history.map(row => ({ ...row })), [
+        { month: "2025-12", income_cents: 0, expenses_cents: 300, available_cents: -5300 },
+        { month: "2026-01", income_cents: income, expenses_cents: budget.total_cents, available_cents: budget.available_cents },
+        { month: "2026-02", income_cents: 0, expenses_cents: 6800, available_cents: -6800 },
+        { month: "2026-03", income_cents: 0, expenses_cents: 6800, available_cents: -6800 }
+    ]);
+    assert.deepEqual(await monthlyDevelopment(db, "b", "2026-03"), []);
     const { upcoming, overdue } = await upcomingPayments(db, "a", "2026-01-02");
     assert.deepEqual(upcoming.map(row => [row.date, row.name, row.icon]), [
         ["2026-01-20", "Subscription", "house"], ["2026-01-31", "Salary", undefined]
     ]);
     assert.deepEqual(overdue.map(row => [row.date, row.name]), [["2025-12-20", "Subscription"]]);
+});
+
+test("development includes inactive months and withholds missing conversions or unclassified transfers", async t => {
+    const { sqlite, db } = fixture(t);
+    sqlite.exec(`
+        INSERT INTO ibkr_connections(user_id,account_id,query_id,tracking_start) VALUES ('a','FIXTURE','1','2025-12-01');
+        INSERT INTO ibkr_transactions(user_id,source_id,date,type,eur_cents,observed_to,detail) VALUES
+            ('a','cash:deposit','2025-12-01','deposit',2000,'2025-12-01','{}'),
+            ('a','cash:unknown','2026-02-01','transfer_unclassified',500,'2026-02-01','{}'),
+            ('a','cash:no-rate','2026-03-01','withdrawal',null,'2026-03-01','{}'),
+            ('a','cash:future','2026-04-01','deposit',900,'2026-04-01','{}');
+    `);
+    assert.deepEqual((await monthlyDevelopment(db, "a", "2026-03")).map(row => [row.month, row.available_cents]), [
+        ["2025-12", -2000], ["2026-01", 0], ["2026-02", null], ["2026-03", null]
+    ]);
 });

@@ -5,16 +5,22 @@ function sumComplete(rows, field) {
     return rows.reduce((total, item) => total + item[field], 0);
 }
 
-export async function brokerageBudget(db, userId, month) {
-    const row = await db.prepare(`
-            SELECT COALESCE(SUM(CASE WHEN t.effective_type<>'transfer_unclassified' THEN t.eur_cents END),0) AS transfer_cents,
+export function brokerageBudgetRange(db, userId, start, end) {
+    return db.prepare(`
+            SELECT substr(t.date,1,7) AS month,
+            COALESCE(SUM(CASE WHEN t.effective_type<>'transfer_unclassified' THEN t.eur_cents END),0) AS transfer_cents,
             COUNT(CASE WHEN t.effective_type<>'transfer_unclassified' AND t.eur_cents IS NULL THEN 1 END) AS unconverted,
             COUNT(CASE WHEN t.effective_type='transfer_unclassified' THEN 1 END) AS unclassified
         FROM ibkr_effective_transactions t JOIN ibkr_connections c ON c.user_id=t.user_id
         WHERE t.user_id=? AND t.effective_type IN ('deposit','withdrawal','transfer_unclassified') AND t.cancelled=0
             AND t.date BETWEEN ? AND ? AND t.date>=c.tracking_start
-    `).bind(userId, `${month}-01`, `${month}-31`).first();
-    return row;
+        GROUP BY month
+    `).bind(userId, start, end);
+}
+
+export async function brokerageBudget(db, userId, month) {
+    return await brokerageBudgetRange(db, userId, `${month}-01`, `${month}-31`).first()
+        ?? { transfer_cents: 0, unconverted: 0, unclassified: 0 };
 }
 
 export async function portfolioOverview(db, userId) {
