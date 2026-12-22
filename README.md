@@ -99,3 +99,32 @@ npx wrangler dev --local --persist-to .wrangler/expenses-test --port 8794 --var 
 In another backend terminal set `$env:EXPENSES_TEST_URL='http://127.0.0.1:8794'`
 and run `node test/expenses-worker.mjs`. It creates disposable test accounts:
 do not point the command at your normal database.
+
+## Application settings and export
+
+Settings stores the theme, date display format and default chart period in the
+owner's D1 preferences. System theme follows the browser. The reporting currency
+is EUR; changing financial timezones is not supported. Existing accounting dates
+and the Investments sync timezone are unchanged.
+
+JSON exports include a schema version, export time, reporting currency and named
+tables. For CSV, choose and download each table separately. Monetary fields ending
+in `_cents` are integer minor units; investment amounts retain their original
+currency and any stored EUR conversion. Unavailable values are JSON null or an empty
+CSV field. CSV text is escaped and spreadsheet formulas are neutralized.
+
+Date ranges are inclusive. Received income, confirmed fixed payments, everyday
+expenses and savings/investment transactions use their recorded transaction or
+payment dates. Fixed allocations use the scheduled date; all-time allocations run
+through today. Investment snapshots use their observation date, and coverage
+records are included if the statement range overlaps. Recurring income schedules
+include their effective versions and expected amounts; confirmation records
+include the original expectation when available. Categories, schedule histories,
+and savings goals and their current balances are unfiltered reference tables.
+
+Exports use the records already stored by the app. A historical valuation does not
+imply that an associated holdings or cash snapshot was imported. Exports are limited
+to 1,000 records per table and 2 MiB per download, with an additional workload limit
+on fixed allocations. An oversized export is rejected rather than truncated.
+Select a smaller range or download record types separately. Exports are for analysis
+and portability; they are not restorable database backups.

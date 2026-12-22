@@ -1,3 +1,4 @@
+import { applyChartPeriod } from "../settings/preferences.js";
 import { localDateKey, monthLabel, shiftMonth } from "../month-navigation.js";
 import { escapeHTML as escape } from "../shared/format.js";
 import { money } from "../shared/finance.js";
@@ -70,6 +71,7 @@ export function mountExpenseCharts(page, category) {
     const development = page.querySelector("[data-development]");
     const distribution = page.querySelector("[data-distribution]");
     const period = development.querySelector("select");
+    applyChartPeriod(period);
     const filter = distribution.querySelector("select");
     const legend = distribution.querySelector(".expense-legend");
     const center = distribution.querySelector(".expense-doughnut-total");

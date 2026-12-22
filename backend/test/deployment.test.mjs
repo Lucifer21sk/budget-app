@@ -102,7 +102,9 @@ test("isolated production-mode Worker serves assets and permits exactly one priv
     assert.equal((await request("/api/finance/dashboard")).status, 401);
     assert.equal((await request("/api/finance/ibkr")).status, 401);
     assert.equal((await post("/api/service/ibkr/report", {})).status, 401);
-    assert.deepEqual(await (await request("/api/config")).json(), { registrationEnabled: false });
+    const appConfig = await (await request("/api/config")).json();
+    assert.equal(appConfig.registrationEnabled, false);
+    assert.match(appConfig.version, /^\d+\.\d+\.\d+$/);
 
     const user = { name: "Owner fixture", email: "private@example.test", password: "a-test-password-long-enough" };
     const publicSignup = await post("/api/auth/sign-up/email", user, { Origin: prodOrigin });

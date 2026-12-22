@@ -3,6 +3,7 @@ import { monthLabel, shiftMonth } from "../month-navigation.js";
 import { dateLabel } from "../shared/format.js";
 import { euro } from "./views.js";
 import { firstPortfolioDate, valuationSeries, valuationTicks } from "./valuation-series.js";
+import { applyChartPeriod } from "../settings/preferences.js";
 
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(`--${key}`).trim();
 const chartOptions = { responsive: true, maintainAspectRatio: false, animation: false };
@@ -48,6 +49,8 @@ const euros = value => value == null ? null : value / 100;
 export function mountInvestmentCharts(page) {
     const portfolioPanel = page.querySelector("[data-portfolio-chart]");
     const dividendPanel = page.querySelector("[data-dividend-chart]");
+    applyChartPeriod(portfolioPanel.querySelector("select"));
+    applyChartPeriod(dividendPanel.querySelector("select"));
     const portfolio = mountChart(portfolioPanel);
     const dividend = mountChart(dividendPanel);
     let data;

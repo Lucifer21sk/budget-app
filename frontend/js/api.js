@@ -78,6 +78,10 @@ export async function logout() {
     });
 }
 
+export function settingsRequest(path = "", method = "GET", body) {
+    return apiRequest(`/api/settings${path}`, { method, body });
+}
+
 
 /* ========================================
    DASHBOARD

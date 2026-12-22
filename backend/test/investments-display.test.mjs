@@ -29,7 +29,7 @@ test("period starts use calendar months and month ticks represent actual elapsed
 test("last sync uses the configured timezone even when today differs from UTC", () => {
     const now = new Date("2026-12-21T23:30:00Z");
     assert.equal(lastSyncLabel("2026-12-21 23:15:00", "Europe/Berlin", now), "Last synced today, 00:15");
-    assert.equal(lastSyncLabel("2026-12-21 18:36:00", "Europe/Berlin", now), "Last synced Dec 21, 2026, 19:36");
+    assert.equal(lastSyncLabel("2026-12-21 18:36:00", "Europe/Berlin", now), "Last synced 21.12.2026, 19:36");
 });
 
 test("unavailable card values preserve semantic icon colors and have a diagnostic", () => {
@@ -52,6 +52,6 @@ test("performance groups a shared blocker once and leaves portfolio balance neut
     const detail = profitBreakdown(portfolio, []);
     assert.equal(detail.split("Complete Cash Transactions coverage is not verified.").length - 1, 1);
     assert.match(detail, /Deposits YTD, Withdrawals YTD, Net invested YTD/);
-    assert.match(detail, /1 Dec 2026.*18 Dec 2026/);
+    assert.match(detail, /01\.12\.2026.*18\.12\.2026/);
     assert.doesNotMatch(cards(portfolio).split("</button>")[0], /investment-positive/);
 });

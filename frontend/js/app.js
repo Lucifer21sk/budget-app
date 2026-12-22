@@ -1,3 +1,7 @@
+import { destroySettings, renderSettings } from "./settings.js";
+import { appearance, clearPreferences, loadPreferences, observePreferences, updatePreferences } from "./settings/preferences.js";
+import { dateLabel } from "./shared/format.js";
+import { localDateKey } from "./month-navigation.js";
 import { renderDashboard, destroyDashboard, refreshDashboardTheme } from "./dashboard.js";
 import { initializeAuth } from "./auth.js";
 import { renderSavingsPage } from "./savings.js";
@@ -13,53 +17,18 @@ const themeToggle = document.getElementById("theme-toggle");
 const themeIcon = document.getElementById("theme-icon");
 const themeLabel = document.getElementById("theme-label");
 
-function getPreferredTheme() {
-    const savedTheme = localStorage.getItem("budget-app-theme");
-
-    if (savedTheme) {
-        return savedTheme;
+themeToggle.addEventListener("click", async () => {
+    const status = document.getElementById("theme-status");
+    themeToggle.disabled = true;
+    status.textContent = "";
+    try {
+        await updatePreferences({ theme: appearance() === "dark" ? "light" : "dark" });
+    } catch {
+        status.textContent = "Could not save theme.";
+    } finally {
+        themeToggle.disabled = false;
     }
-
-    return window.matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light";
-}
-
-function applyTheme(theme) {
-    document.documentElement.setAttribute("data-theme", theme);
-
-    localStorage.setItem("budget-app-theme", theme);
-
-    if (theme === "dark") {
-        themeIcon.setAttribute("data-lucide", "sun");
-        themeLabel.textContent = "Light mode";
-    } else {
-        themeIcon.setAttribute("data-lucide", "moon");
-        themeLabel.textContent = "Dark mode";
-    }
-
-    refreshIcons();
-}
-
-themeToggle.addEventListener("click", () => {
-    const currentTheme =
-        document.documentElement.getAttribute("data-theme");
-
-    const newTheme = currentTheme === "dark" ? "light" : "dark";
-
-    applyTheme(newTheme);
-
-    const savingsPage = document.querySelector("#dashboard-content .savings-page");
-    if (savingsPage) renderSavingsDevelopmentChart(savingsPage);
-    refreshIncomeTheme();
-    refreshExpensesTheme();
-    refreshInvestmentsTheme();
-    refreshDashboardTheme();
 });
-
-applyTheme(getPreferredTheme());
-
-
 /* ========================================
    2. ICON MANAGEMENT
 ======================================== */
@@ -77,20 +46,22 @@ function refreshIcons() {
 
 const currentDate = document.getElementById("current-date");
 
-function updateDate() {
-    const today = new Date();
-
-    currentDate.textContent = today.toLocaleDateString("en-GB", {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        year: "numeric"
-    });
-}
-
-updateDate();
-
-
+observePreferences(() => {
+    const theme = appearance();
+    const previous = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = theme;
+    themeIcon.setAttribute("data-lucide", theme === "dark" ? "sun" : "moon");
+    themeLabel.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+    currentDate.textContent = dateLabel(localDateKey());
+    refreshIcons();
+    if (theme === previous) return;
+    const savings = document.querySelector("#dashboard-content .savings-page");
+    if (savings) renderSavingsDevelopmentChart(savings);
+    refreshIncomeTheme();
+    refreshExpensesTheme();
+    refreshInvestmentsTheme();
+    refreshDashboardTheme();
+});
 /* ========================================
    4. PAGE NAVIGATION
 ======================================== */
@@ -125,6 +96,7 @@ function navigateToPage(page) {
     if (!container) return;
 
     currentPage = page;
+    destroySettings();
     destroyDashboard();
     destroyIncomePage();
     destroyExpensesPage();
@@ -142,6 +114,9 @@ function navigateToPage(page) {
     }
     else if (page === "expenses") {
         renderExpensesPage(container);
+    }
+    else if (page === "settings") {
+        renderSettings(container);
     }
     else if (page === "investments") {
         renderInvestmentsPage(container);
@@ -189,12 +164,19 @@ function initializeApp() {
     refreshIcons();
 }
 
-initializeAuth(authenticated => {
-    signedIn = authenticated;
-    if (signedIn) {
+let authGeneration = 0;
+initializeAuth(async authenticated => {
+    const generation = ++authGeneration;
+    if (authenticated) {
+        await loadPreferences().catch(() => {});
+        if (generation !== authGeneration) return;
+        signedIn = true;
         initializeApp();
     } else {
+        signedIn = false;
         currentPage = undefined;
+        clearPreferences();
+        destroySettings();
         destroyDashboard();
         destroyIncomePage();
         destroyExpensesPage();

@@ -16,12 +16,16 @@ import { githubCallback, githubSelected, reconcileGithubJobs } from "./lib/ibkr/
 import dashboard from "./routes/dashboard.js";
 import { apiHeaders, deploymentPolicy, requestIsAllowed } from "./lib/deployment.mjs";
 import { provisionOwner } from "./routes/owner-setup.js";
+import settings from "./routes/settings.js";
+import { publicUser, withAuthCookies } from "./lib/settings.mjs";
+import { version } from "../package.json";
 
 
 const app = new Hono();
 app.notFound(c => c.json({ error: "Not found." }, 404));
 app.onError((_error, c) => c.json({ error: "The service could not complete the request." }, 500));
-app.get("/api/config", c => c.json({ registrationEnabled: deploymentPolicy(c.env).registration }));
+app.get("/api/config", c => c.json({ registrationEnabled: deploymentPolicy(c.env).registration, version }));
+app.route("/api/settings", settings);
 app.route("/api/finance/income-sources", incomeSources);
 app.route("/api/finance/income-transactions", incomeTransactions);
 app.route("/api/finance/dashboard", dashboard);
@@ -52,9 +56,15 @@ app.get("/api/health", (c) => {
 app.post("/api/setup/account", provisionOwner);
 
 // Authentication routes
-app.on(["GET", "POST"], "/api/auth/*", (c) => {
-    const auth = createAuth(c.env);
-    return auth.handler(c.req.raw);
+app.on(["GET", "POST"], "/api/auth/*", async c => {
+    const operation = new URL(c.req.url).pathname.replace(/^\/api\/auth\//, "");
+    if (!["get-session", "sign-in/email", "sign-up/email", "sign-out"].includes(operation)) {
+        return c.json({ error: "Not found." }, 404);
+    }
+    const response = await createAuth(c.env).handler(c.req.raw);
+    if (!response.ok || operation === "sign-out") return response;
+    const data = await response.json();
+    return withAuthCookies(response, data ? { user: publicUser(data.user) } : null);
 });
 
 // Protected user endpoint

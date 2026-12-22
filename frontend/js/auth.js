@@ -37,9 +37,19 @@ function showApp(user) {
     loginContainer.style.display = "none";
     appContainer.style.display = "flex";
 
+    updateSidebarProfile(user);
+    onSessionChange(true);
+}
+
+export function initials(name) {
+    return String(name ?? "").trim().split(/\s+/u).slice(0, 2)
+        .map(part => [...part][0] ?? "").join("").toUpperCase() || "?";
+}
+
+export function updateSidebarProfile(user) {
     document.getElementById("user-name").textContent = user.name;
     document.getElementById("user-email").textContent = user.email;
-    onSessionChange(true);
+    document.getElementById("sidebar-avatar").textContent = initials(user.name);
 }
 
 loginForm.addEventListener("submit", async (event) => {

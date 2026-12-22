@@ -1,10 +1,12 @@
 import { monthLabel } from "../month-navigation.js";
 import { incomeSeries, money } from "./model.js";
+import { applyChartPeriod } from "../settings/preferences.js";
 
 export function mountIncomeChart(container) {
     const canvas = container.querySelector("canvas");
     const status = container.querySelector("[role=status]");
     const period = container.querySelector("select");
+    applyChartPeriod(period);
     let history = null;
     let chart = null;
 

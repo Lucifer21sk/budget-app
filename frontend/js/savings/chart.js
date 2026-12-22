@@ -1,6 +1,8 @@
 import { localDateKey } from "../month-navigation.js";
+import { applyChartPeriod } from "../settings/preferences.js";
 
 export function mountSavingsChart(container, refresh) {
+    applyChartPeriod(container.querySelector("#savings-chart-period"));
     container.querySelector("#savings-chart-status button").addEventListener("click", refresh);
     container.querySelector("#savings-chart-period").addEventListener("change", () => {
         renderSavingsDevelopmentChart(container);

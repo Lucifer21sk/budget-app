@@ -4,8 +4,21 @@ export function escapeHTML(value) {
     })[char]);
 }
 
+let dateFormat = "DD.MM.YYYY";
+
+export function setDateFormat(format) {
+    dateFormat = format;
+}
+
 export function dateLabel(date) {
-    return new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", {
-        day: "numeric", month: "short", year: "numeric", timeZone: "UTC"
-    });
+    const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date ?? "");
+    if (!parts) return "—";
+    const [, year, month, day] = parts;
+    return dateFormat.replace("YYYY", year).replace("MM", month).replace("DD", day);
+}
+
+export function timestampDateKey(value, timeZone = "Europe/Berlin") {
+    const date = new Date(value);
+    if (value == null || !Number.isFinite(date.getTime())) return "";
+    return new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }

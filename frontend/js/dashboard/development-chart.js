@@ -2,6 +2,7 @@
 import { monthLabel, shiftMonth } from "../month-navigation.js";
 import { mountChart } from "../shared/chart.js";
 import { money } from "../shared/finance.js";
+import { applyChartPeriod } from "../settings/preferences.js";
 
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(`--${key}`).trim();
 const metrics = [
@@ -23,6 +24,7 @@ function periodMonths(data, period) {
 export function mountDevelopmentChart(panel) {
     const plot = mountChart(panel, "No monthly financial activity yet.");
     const select = panel.querySelector("select");
+    applyChartPeriod(select);
     const status = panel.querySelector("[role=status]");
     const retry = panel.querySelector("[data-development-retry]");
     const note = panel.querySelector("[data-development-note]");
