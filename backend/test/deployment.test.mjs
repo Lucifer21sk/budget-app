@@ -176,6 +176,14 @@ test("isolated production-mode Worker serves assets and permits exactly one priv
     const expenses = await (await request(`/api/finance/expenses?month=${month}`, { headers: { cookie } })).json();
     assert.equal(dashboard.brokerage_transfer_cents, 2500);
     assert.equal(expenses.brokerage_transfer_cents, 2500);
+    const dashboardMonth = await request(`/api/finance/dashboard/month?month=${month}`, { headers: { cookie } });
+    assert.equal(dashboardMonth.status, 200);
+    const selected = await dashboardMonth.json();
+    assert.equal(selected.available_money_cents, expenses.available_cents);
+    assert.equal(selected.brokerage_transfer_cents, expenses.brokerage_transfer_cents);
+    assert.equal(selected.assets, undefined);
+    assert.equal((await request("/api/finance/dashboard/month?month=2026-13", { headers: { cookie } })).status, 400);
+    assert.equal((await request("/api/finance/dashboard/month")).status, 401);
     assert.match(privateData.headers.get("cache-control"), /no-store/);
     assert.equal((await post("/api/auth/sign-out", {}, { cookie, "Sec-Fetch-Site": "cross-site" })).status, 403);
     assert.equal((await post("/api/auth/sign-out", {}, { cookie, Origin: prodOrigin })).status, 200);

@@ -1,4 +1,4 @@
-import { renderDashboard, loadDashboard } from "./dashboard.js";
+import { renderDashboard, destroyDashboard, refreshDashboardTheme } from "./dashboard.js";
 import { initializeAuth } from "./auth.js";
 import { renderSavingsPage } from "./savings.js";
 import { destroySavingsDevelopmentChart, renderSavingsDevelopmentChart } from "./savings-chart.js";
@@ -54,6 +54,7 @@ themeToggle.addEventListener("click", () => {
     refreshIncomeTheme();
     refreshExpensesTheme();
     refreshInvestmentsTheme();
+    refreshDashboardTheme();
 });
 
 applyTheme(getPreferredTheme());
@@ -119,17 +120,12 @@ function navigateToPage(page) {
 
     pageTitle.textContent = title;
 
-    const pageHeader = document.querySelector(".page-header");
-
-    if (pageHeader) {
-        pageHeader.style.display = page === "dashboard" ? "block" : "none";
-    }
-
     const container = document.getElementById("dashboard-content");
 
     if (!container) return;
 
     currentPage = page;
+    destroyDashboard();
     destroyIncomePage();
     destroyExpensesPage();
     destroyInvestmentsPage();
@@ -137,7 +133,6 @@ function navigateToPage(page) {
 
     if (page === "dashboard") {
         renderDashboard(container);
-        loadDashboard(container);
     }
     else if (page === "savings") {
         renderSavingsPage(container);
@@ -200,6 +195,7 @@ initializeAuth(authenticated => {
         initializeApp();
     } else {
         currentPage = undefined;
+        destroyDashboard();
         destroyIncomePage();
         destroyExpensesPage();
         destroyInvestmentsPage();

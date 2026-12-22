@@ -1,7 +1,7 @@
-﻿import { Hono } from "hono";
+import { Hono } from "hono";
 import { requireAuth } from "../middleware/require-auth.js";
 import {
-    daysInMonth, frequencies, readBody, scheduledOn, sourceAt, sourceFields,
+    frequencies, monthlyPayments, readBody, scheduledOn, sourceAt, sourceFields,
     todayKey, validAmount, validCategory, validCurrency, validDate, validId,
     validMonth, validNotes, validText, withEurAmounts
 } from "../lib/income.js";
@@ -40,49 +40,6 @@ function validate(source) {
 
 function sourceValues(source) {
     return sourceFields.map(field => source[field]);
-}
-
-function paymentKey(sourceId, date) {
-    return `${sourceId}/${date}`;
-}
-
-async function monthlyPayments(db, userId, month) {
-    const [versions, receipts] = await db.batch([
-        db.prepare(`
-            SELECT v.* FROM income_source_versions v
-            JOIN income_sources s ON s.id = v.source_id
-            WHERE s.user_id = ? AND v.effective_date <= ?
-            ORDER BY v.effective_date DESC
-        `).bind(userId, `${month}-31`),
-        db.prepare(`
-            SELECT id, income_source_id, scheduled_date, expected_amount_cents, currency
-            FROM income_transactions
-            WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?
-        `).bind(userId, `${month}-01`, `${month}-31`)
-    ]);
-
-    const confirmed = new Map(receipts.results.map(receipt =>
-        [paymentKey(receipt.income_source_id, receipt.scheduled_date), receipt]));
-    const payments = [];
-    for (let day = 1; day <= daysInMonth(month); day++) {
-        const date = `${month}-${String(day).padStart(2, "0")}`;
-        const seen = new Set();
-        for (const version of versions.results) {
-            if (version.effective_date > date || seen.has(version.source_id)) continue;
-            seen.add(version.source_id);
-            const key = paymentKey(version.source_id, date);
-            if (confirmed.has(key) || !scheduledOn(version, date)) continue;
-            payments.push({
-                source_id: version.source_id, name: version.name, category: version.category,
-                scheduled_date: date, expected_amount_cents: version.amount_cents,
-                currency: version.currency, confirmed: false
-            });
-        }
-    }
-
-    return payments.concat(receipts.results.map(receipt => ({
-        ...receipt, source_id: receipt.income_source_id, confirmed: true
-    })));
 }
 
 incomeSources.get("/", async (c) => {

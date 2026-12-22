@@ -147,6 +147,7 @@ export function renderExpensesPage(host) {
 
     function showStatus() {
         const warnings = [];
+        if (monthly?.savings_cents) warnings.push(`Savings budget impact: ${money(-monthly.savings_cents)}.`);
         if (monthly?.brokerage_transfer_cents) warnings.push(`Brokerage budget impact: ${money(-monthly.brokerage_transfer_cents)}.`);
         if (monthly?.brokerage_unconverted) warnings.push("Some brokerage transfers lack historical exchange rates.");
         if (monthly?.brokerage_unclassified) warnings.push("Unclassified brokerage transfers are excluded from the budget.");

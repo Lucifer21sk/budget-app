@@ -83,8 +83,9 @@ export async function logout() {
    DASHBOARD
 ======================================== */
 
-export async function getDashboard() {
-    return apiRequest("/api/finance/dashboard");
+export function getDashboard(month, monthlyOnly = false) {
+    const path = monthlyOnly ? "/api/finance/dashboard/month" : "/api/finance/dashboard";
+    return apiRequest(month ? `${path}?month=${encodeURIComponent(month)}` : path);
 }
 
 

@@ -2,6 +2,7 @@ import { getEurRate, convertToEur } from "./currency.js";
 import { expenseTotals, fixedOccurrences } from "./expense-allocation.mjs";
 import { validId } from "./income.js";
 import { brokerageBudget } from "./ibkr/portfolio.mjs";
+import { savingsMovements } from "./savings.js";
 
 export const icons = ["house", "zap", "shield", "repeat", "shopping-cart", "utensils", "train-front",
     "shopping-bag", "gamepad-2", "heart-pulse", "dumbbell", "plane", "wallet", "car", "coffee",
@@ -56,8 +57,8 @@ export async function sourceAt(db, userId, id, date) {
 
 export async function receivedIncome(db, userId, month, cache = new Map()) {
     const { results } = await db.prepare(`
-        SELECT currency, SUM(amount_cents) AS amount_cents FROM income_transactions
-        WHERE user_id=? AND income_date BETWEEN ? AND ? GROUP BY currency
+        SELECT currency, amount_cents FROM income_transactions
+        WHERE user_id=? AND income_date BETWEEN ? AND ?
     `).bind(userId, `${month}-01`, `${month}-31`).all();
     let income = 0;
     for (const payment of results) {
@@ -66,10 +67,10 @@ export async function receivedIncome(db, userId, month, cache = new Map()) {
     return income;
 }
 
-export async function monthlyExpenses(db, userId, month, income) {
+export async function monthlyExpenses(db, userId, month, income, cache = new Map()) {
     const start = `${month}-01`;
     const end = `${month}-31`;
-    const [brokerage, [versions, scheduled, actual, everyday]] = await Promise.all([
+    const [brokerage, [versions, scheduled, actual, everyday, savings]] = await Promise.all([
         brokerageBudget(db, userId, month),
         db.batch([
         loadVersions(db, userId, end),
@@ -78,12 +79,22 @@ export async function monthlyExpenses(db, userId, month, income) {
         db.prepare("SELECT * FROM fixed_expense_payments WHERE user_id=? AND payment_date BETWEEN ? AND ?")
             .bind(userId, start, end),
         db.prepare("SELECT * FROM everyday_expenses WHERE user_id=? AND expense_date BETWEEN ? AND ?")
-            .bind(userId, start, end)
+            .bind(userId, start, end),
+        savingsMovements(db, userId, start, end)
         ])
     ]);
     const occurrences = fixedOccurrences(versions.results, scheduled.results, month);
+    const savingsByCurrency = new Map();
+    for (const { currency, cents } of savings.results) {
+        savingsByCurrency.set(currency, (savingsByCurrency.get(currency) ?? 0) + cents);
+    }
+    let savings_cents = 0;
+    for (const [currency, cents] of savingsByCurrency) {
+        if (cents !== 0) savings_cents += convertToEur(cents, (await getEurRate(currency, cache)).rate);
+    }
     return {
-        ...expenseTotals(occurrences, everyday.results, income - brokerage.transfer_cents),
+        ...expenseTotals(occurrences, everyday.results, income - brokerage.transfer_cents - savings_cents),
+        savings_cents,
         brokerage_transfer_cents: brokerage.transfer_cents,
         brokerage_unconverted: brokerage.unconverted,
         brokerage_unclassified: brokerage.unclassified,

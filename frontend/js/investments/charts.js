@@ -1,3 +1,4 @@
+import { mountChart } from "../shared/chart.js";
 import { monthLabel, shiftMonth } from "../month-navigation.js";
 import { dateLabel } from "../shared/format.js";
 import { euro } from "./views.js";
@@ -6,27 +7,6 @@ import { firstPortfolioDate, valuationSeries, valuationTicks } from "./valuation
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(`--${key}`).trim();
 const chartOptions = { responsive: true, maintainAspectRatio: false, animation: false };
 const currencyTooltip = item => `${item.dataset.label}: ${euro(item.raw === null ? null : item.raw * 100)}`;
-
-function plot(panel) {
-    const canvas = panel.querySelector("canvas");
-    const host = canvas.parentElement;
-    const status = panel.querySelector("[role=status]");
-    let chart;
-    return {
-        destroy() { chart?.destroy(); chart = null; },
-        draw(config) {
-            this.destroy();
-            const ready = Boolean(window.Chart && config);
-            host.hidden = !ready;
-            status.hidden = ready;
-            if (!ready) {
-                status.textContent = config ? "Chart.js could not load." : "No imported data for this period.";
-                return;
-            }
-            chart = new window.Chart(canvas, config);
-        }
-    };
-}
 
 function axes() {
     const ticks = { color: color("text-secondary") };
@@ -68,8 +48,8 @@ const euros = value => value == null ? null : value / 100;
 export function mountInvestmentCharts(page) {
     const portfolioPanel = page.querySelector("[data-portfolio-chart]");
     const dividendPanel = page.querySelector("[data-dividend-chart]");
-    const portfolio = plot(portfolioPanel);
-    const dividend = plot(dividendPanel);
+    const portfolio = mountChart(portfolioPanel);
+    const dividend = mountChart(dividendPanel);
     let data;
     let overview;
     let coverage = [];

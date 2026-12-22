@@ -1,6 +1,7 @@
 
 import { Hono } from "hono";
 import { requireAuth } from "../middleware/require-auth.js";
+import { savingsBalances } from "../lib/savings.js";
 
 const savings = new Hono();
 
@@ -17,28 +18,7 @@ function validDate(value) {
 savings.get("/goals", async (c) => {
     const user = c.get("user");
 
-    const result = await c.env.DB.prepare(`
-        SELECT
-            g.*,
-            COALESCE(
-                SUM(
-                    CASE
-                        WHEN t.transaction_type = 'deposit'
-                        THEN t.amount_cents
-                        WHEN t.transaction_type = 'withdrawal'
-                        THEN -t.amount_cents
-                        ELSE 0
-                    END
-                ), 0
-            ) AS current_balance_cents
-        FROM savings_goals g
-        LEFT JOIN savings_transactions t
-            ON t.goal_id = g.id
-            AND t.user_id = g.user_id
-        WHERE g.user_id = ?
-        GROUP BY g.id
-        ORDER BY g.created_at DESC
-    `).bind(user.id).all();
+    const result = await savingsBalances(c.env.DB, user.id).all();
 
     return c.json({
         success: true,

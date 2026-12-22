@@ -11,8 +11,9 @@ expenses.get("/", async c => {
     if (!validMonth(month)) return c.json({ error: "Invalid month." }, 400);
     const db = c.env.DB;
     const user = c.get("user").id;
-    const income = await receivedIncome(db, user, month);
-    return c.json({ month, ...(await monthlyExpenses(db, user, month, income)) });
+    const rates = new Map();
+    const income = await receivedIncome(db, user, month, rates);
+    return c.json({ month, ...(await monthlyExpenses(db, user, month, income, rates)) });
 });
 
 expenses.get("/development", async c => c.json({
